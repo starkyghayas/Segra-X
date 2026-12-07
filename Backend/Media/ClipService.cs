@@ -995,12 +995,10 @@ namespace Segra.Backend.Media
             Action<Process> trackProcess = process =>
             {
 #if WINDOWS
-                // Let recording and gameplay stay responsive while a CPU clip encode runs.
-                if (cpuThreadArg.Length > 0)
-                {
-                    try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
-                    catch (Exception ex) { Log.Debug(ex, "Could not lower FFmpeg process priority"); }
-                }
+                // Keep FFmpeg's CPU-side decode, filtering, and command submission from starving
+                // the live game/OBS path, regardless of whether the output encoder is on CPU or GPU.
+                try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
+                catch (Exception ex) { Log.Debug(ex, "Could not lower FFmpeg process priority"); }
 #endif
                 // Track the process so it can be cancelled
                 lock (ProcessLock)
