@@ -10,10 +10,13 @@ export interface ClippingProgress {
   segments: Segment[];
   error?: string;
   outputType?: ContentType; // Set when the result isn't a clip, e.g. merged sessions
+  requestId?: string;
 }
 
 export interface ClippingContextType {
   clippingProgress: Record<number, ClippingProgress>;
+  isCreateClipPending: boolean;
+  createClip: (parameters: Record<string, unknown>) => void;
   removeClipping: (id: number) => void;
   cancelClip: (id: number) => void;
 }
@@ -22,6 +25,8 @@ export const ClippingContext = createContext<ClippingContextType | undefined>(un
 
 export function ClippingProvider({ children }: { children: ReactNode }) {
   const [clippingProgress, setClippingProgress] = useState<Record<number, ClippingProgress>>({});
+  const [isCreateClipPending, setIsCreateClipPending] = useState(false);
+  const pendingCreateClipId = useRef<string | null>(null);
   const suppressedIds = useRef<Set<number>>(new Set());
   const { removeSegment } = useSegments();
   const settings = useSettings();
@@ -32,6 +37,15 @@ export function ClippingProvider({ children }: { children: ReactNode }) {
 
       if (method === 'ClipProgress') {
         const progress = content as ClippingProgress;
+
+        if (
+          progress.requestId &&
+          progress.requestId === pendingCreateClipId.current &&
+          (progress.progress === 100 || progress.progress === -1)
+        ) {
+          pendingCreateClipId.current = null;
+          setIsCreateClipPending(false);
+        }
 
         // Suppress messages for cancelled clips
         if (suppressedIds.current.has(progress.id)) {
@@ -86,7 +100,19 @@ export function ClippingProvider({ children }: { children: ReactNode }) {
     });
   };
 
+  const createClip = (parameters: Record<string, unknown>) => {
+    if (pendingCreateClipId.current) return;
+    const requestId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    pendingCreateClipId.current = requestId;
+    setIsCreateClipPending(true);
+    sendMessageToBackend('CreateClip', { ...parameters, RequestId: requestId });
+  };
+
   const cancelClip = (id: number) => {
+    if (clippingProgress[id]?.requestId === pendingCreateClipId.current) {
+      pendingCreateClipId.current = null;
+      setIsCreateClipPending(false);
+    }
     suppressedIds.current.add(id);
     sendMessageToBackend('CancelClip', { id });
     setClippingProgress((prev) => {
@@ -96,7 +122,9 @@ export function ClippingProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <ClippingContext.Provider value={{ clippingProgress, removeClipping, cancelClip }}>
+    <ClippingContext.Provider
+      value={{ clippingProgress, isCreateClipPending, createClip, removeClipping, cancelClip }}
+    >
       {children}
     </ClippingContext.Provider>
   );

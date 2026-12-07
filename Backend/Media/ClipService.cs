@@ -28,7 +28,7 @@ namespace Segra.Backend.Media
 
         // copyMatchingVideo is for segments that cover whole videos: when all of them share identical
         // encoder headers, their video is joined as is instead of being re-encoded
-        public static async Task CreateClips(List<Segment> segments, bool createSeparateClips = false, bool copyMatchingVideo = false)
+        public static async Task CreateClips(List<Segment> segments, bool createSeparateClips = false, bool copyMatchingVideo = false, string? requestId = null)
         {
             using var work = BackgroundWork.Begin();
             int id = Guid.NewGuid().GetHashCode();
@@ -43,13 +43,13 @@ namespace Segra.Backend.Media
             try
             {
                 await ClipOperationSemaphore.WaitAsync();
-                await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 0, segments });
+                await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 0, segments, requestId });
                 string videoFolder = Settings.Instance.ContentFolder;
 
                 if (segments == null || !segments.Any())
                 {
                     Log.Error("No segments provided.");
-                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = "No segments provided" });
+                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = "No segments provided", requestId });
                     return;
                 }
 
@@ -57,7 +57,7 @@ namespace Segra.Backend.Media
                 if (totalDuration <= 0)
                 {
                     Log.Error("Total clip duration is zero or negative.");
-                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = "Invalid clip duration" });
+                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = "Invalid clip duration", requestId });
                     return;
                 }
 
@@ -69,7 +69,7 @@ namespace Segra.Backend.Media
                 if (!FFmpegService.FFmpegExists())
                 {
                     Log.Error($"FFmpeg executable not found at path: {FFmpegService.GetFFmpegPath()}");
-                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = "FFmpeg not found" });
+                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = "FFmpeg not found", requestId });
                     return;
                 }
 
@@ -146,7 +146,7 @@ namespace Segra.Backend.Media
                     {
                         double clampedProgress = Math.Min(progress, 1.0);
                         double currentProgress = (processedDuration + (clampedProgress * clipDuration)) / totalDuration * 95;
-                        _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = currentProgress, segments });
+                        _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = currentProgress, segments, requestId });
                     });
 
                     if (!File.Exists(tempFileName))
@@ -165,11 +165,11 @@ namespace Segra.Backend.Media
                 if (!tempClipFiles.Any())
                 {
                     Log.Error("No valid clips were extracted.");
-                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = "No valid clips were extracted" });
+                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = "No valid clips were extracted", requestId });
                     return;
                 }
 
-                _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 96, segments });
+                _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 96, segments, requestId });
 
                 if (createSeparateClips)
                 {
@@ -257,7 +257,7 @@ namespace Segra.Backend.Media
                     }
                 }
 
-                _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 97, segments });
+                _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 97, segments, requestId });
 
                 if (!createSeparateClips)
                 {
@@ -269,7 +269,7 @@ namespace Segra.Backend.Media
                     await EnsureFileReady(outputFilePath);
                 }
 
-                _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 98, segments });
+                _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 98, segments, requestId });
 
                 if (!createSeparateClips)
                 {
@@ -278,13 +278,13 @@ namespace Segra.Backend.Media
                     await ContentService.CreateWaveformFile(outputFilePath!, Content.ContentType.Clip, clipId);
                 }
 
-                _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 99, segments });
+                _ = MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 99, segments, requestId });
 
                 // Load silently then await the state send before progress=100 removes the loading card,
                 // so the clip is on screen first (avoids a skeleton-removed-before-content flicker).
                 await SettingsService.LoadContentFromFolderIntoState(sendToFrontend: false);
                 await MessageService.SendStateToFrontend("Clip created");
-                await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 100, segments });
+                await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 100, segments, requestId });
             }
             catch (Exception ex)
             {
@@ -325,7 +325,7 @@ namespace Segra.Backend.Media
                             "error");
                     }
 
-                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = cardError });
+                    await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = -1, segments, error = cardError, requestId });
                 }
             }
             finally

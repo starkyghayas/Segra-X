@@ -1053,9 +1053,16 @@ namespace Segra.Backend.App
         {
             Log.Information($"{message}");
 
-            if (message.TryGetProperty("Segments", out JsonElement segmentsElement))
+            string? requestId = message.TryGetProperty("RequestId", out JsonElement requestIdElement)
+                ? requestIdElement.GetString()
+                : null;
+            int progressId = Guid.NewGuid().GetHashCode();
+
+            if (message.TryGetProperty("Segments", out JsonElement segmentsElement) &&
+                segmentsElement.ValueKind == JsonValueKind.Array)
             {
                 var segments = new List<Segment>();
+                var invalidSegmentReasons = new List<string>();
                 foreach (var segmentElement in segmentsElement.EnumerateArray())
                 {
                     if (segmentElement.TryGetProperty("id", out JsonElement idElement) &&
@@ -1074,6 +1081,7 @@ namespace Segra.Backend.App
                         if (content == null)
                         {
                             Log.Warning($"Content not found in state for segment: {contentId}");
+                            invalidSegmentReasons.Add(contentId);
                             continue;
                         }
 
@@ -1111,16 +1119,45 @@ namespace Segra.Backend.App
                             AudioTrackVolumes = audioTrackVolumes
                         });
                     }
+                    else
+                    {
+                        invalidSegmentReasons.Add("invalid segment data");
+                    }
+                }
+
+                if (invalidSegmentReasons.Count > 0)
+                {
+                    const string error = "One or more selected videos were deleted or are no longer available. Remove the unavailable segment and try again.";
+                    Log.Warning("Clip request {RequestId} rejected because one or more selected sources are unavailable: {Sources}", requestId, string.Join(", ", invalidSegmentReasons));
+                    await SendFrontendMessage("ClipProgress", new
+                    {
+                        id = progressId,
+                        progress = -1,
+                        segments,
+                        error,
+                        requestId
+                    });
+                    await ShowModal("Clip source unavailable", error, "error");
+                    return;
                 }
 
                 bool createSeparateClips = message.TryGetProperty("OutputMode", out JsonElement outputModeElement)
                     && string.Equals(outputModeElement.GetString(), "separate", StringComparison.OrdinalIgnoreCase);
 
-                await ClipService.CreateClips(segments, createSeparateClips);
+                await ClipService.CreateClips(segments, createSeparateClips, requestId: requestId);
             }
             else
             {
-                Log.Information("Segments property not found in CreateClip message.");
+                const string error = "No valid clip segments were provided. Add a segment and try again.";
+                Log.Warning("CreateClip request {RequestId} had no valid Segments array.", requestId);
+                await SendFrontendMessage("ClipProgress", new
+                {
+                    id = progressId,
+                    progress = -1,
+                    segments = Array.Empty<Segment>(),
+                    error,
+                    requestId
+                });
             }
         }
 

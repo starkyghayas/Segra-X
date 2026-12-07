@@ -1,5 +1,6 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { Segment } from '../Models/types';
+import { useAppState } from './AppStateContext';
 
 interface SegmentsContextType {
   segments: Segment[];
@@ -15,6 +16,24 @@ const SegmentsContext = createContext<SegmentsContextType | undefined>(undefined
 
 export const SegmentsProvider = ({ children }: { children: ReactNode }) => {
   const [segments, setSegments] = useState<Segment[]>([]);
+  const appState = useAppState();
+
+  // Timeline segments outlive the page they were created on. Remove them when their
+  // source is deleted, while keeping segments from the recording that is still open.
+  useEffect(() => {
+    const contentIds = new Set(appState.content.map((content) => content.id));
+    const activeRecordingPath = appState.recording?.filePath
+      ?.replace(/[\\/]+/g, '\\\\')
+      .toLowerCase();
+
+    setSegments((previous) =>
+      previous.filter((segment) => {
+        if (contentIds.has(segment.contentId)) return true;
+        if (!activeRecordingPath || !segment.filePath) return false;
+        return segment.filePath.replace(/[\\/]+/g, '\\\\').toLowerCase() === activeRecordingPath;
+      }),
+    );
+  }, [appState.content, appState.recording?.filePath]);
 
   const addSegment = (seg: Segment) => {
     setSegments((prev) => [...prev, seg]);

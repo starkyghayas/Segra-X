@@ -9,6 +9,7 @@ import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { useSegments } from '../Context/SegmentsContext';
 import { useUploads } from '../Context/UploadContext';
+import { useClipping } from '../Context/ClippingContext';
 import { useModal } from '../Context/ModalContext';
 import UploadModal from '../Components/UploadModal';
 import {
@@ -214,6 +215,7 @@ export default function VideoComponent({ video }: { video: Content }) {
     updateSegmentsArray,
     clearAllSegments,
   } = useSegments();
+  const { createClip, isCreateClipPending } = useClipping();
 
   // Refs
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -1445,7 +1447,7 @@ export default function VideoComponent({ video }: { video: Content }) {
         audioTrackVolumes: s.audioTrackVolumes,
       })),
     };
-    sendMessageToBackend('CreateClip', params);
+    createClip(params);
   };
 
   const handleSegmentDrag = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -2917,6 +2919,7 @@ export default function VideoComponent({ video }: { video: Content }) {
                     size="sm"
                     className="h-10 hover:text-accent"
                     onClick={handleCreateClip}
+                    disabled={isCreateClipPending}
                   >
                     <Clapperboard className="w-5 h-5" />
                     <span className="grid justify-items-start">
