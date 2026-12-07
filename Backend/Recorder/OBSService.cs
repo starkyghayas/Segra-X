@@ -924,7 +924,7 @@ namespace Segra.Backend.Recorder
             }
             catch (Exception ex)
             {
-                Log.Error($"OBS installation failed: {ex.Message}");
+                Log.Error(ex, "OBS installation failed");
 #if WINDOWS
                 // A running game keeps the previous graphics-hook loaded, so the update can't replace it
                 bool hookInUse = ex is UnauthorizedAccessException or IOException
@@ -4840,68 +4840,65 @@ namespace Segra.Backend.Recorder
                         string actualDownloadUrl = metadata.DownloadUrl;
                         Log.Information($"Downloading OBS version {versionToDownload.Version}");
 
-                        string temporaryZipPath = Path.Combine(appDataDir, $"obs.zip.{Environment.ProcessId}.download");
-                        try { File.Delete(temporaryZipPath); } catch { }
-                        try
+                        string temporaryZipPath = Path.Combine(appDataDir, "obs.zip.download");
+                        string temporaryVersionPath = temporaryZipPath + ".version";
+                        if (File.Exists(temporaryZipPath))
                         {
-                            using var downloadResponse = await httpClient.GetAsync(actualDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
-                            downloadResponse.EnsureSuccessStatusCode();
-
-                            long? responseLength = downloadResponse.Content.Headers.ContentLength;
-                            long? totalBytes = metadata.Size ?? responseLength;
-                            long totalBytesRead = 0;
-                            int lastReportedProgress = -1;
-                            var buffer = new byte[128 * 1024];
-
-                            using (var contentStream = await downloadResponse.Content.ReadAsStreamAsync())
-                            using (var fileStream = new FileStream(temporaryZipPath, FileMode.Create, FileAccess.Write, FileShare.None, buffer.Length, true))
+                            string partialVersion = File.Exists(temporaryVersionPath)
+                                ? (await File.ReadAllTextAsync(temporaryVersionPath)).Trim()
+                                : string.Empty;
+                            if (partialVersion != versionToDownload.Version)
                             {
-                                int bytesRead;
-                                while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
-                                {
-                                    await fileStream.WriteAsync(buffer, 0, bytesRead);
-                                    totalBytesRead += bytesRead;
-
-                                    if (totalBytes > 0)
-                                    {
-                                        int progress = (int)Math.Min(99, (totalBytesRead * 100) / totalBytes.Value);
-                                        if (progress != lastReportedProgress)
-                                        {
-                                            lastReportedProgress = progress;
-                                            await SendFrontendMessage("ObsDownloadProgress", new { progress, status = "downloading" });
-                                        }
-                                    }
-                                }
+                                File.Delete(temporaryZipPath);
+                                try { File.Delete(temporaryVersionPath); } catch { }
                             }
-
-                            if ((metadata.Size.HasValue && totalBytesRead != metadata.Size.Value)
-                                || (responseLength.HasValue && totalBytesRead != responseLength.Value))
-                            {
-                                throw new InvalidDataException($"OBS download size mismatch: received {totalBytesRead} bytes.");
-                            }
-
-                            string downloadedHash = await ComputeGitBlobSha1Async(temporaryZipPath);
-                            if (!string.IsNullOrWhiteSpace(metadata.Sha)
-                                && !string.Equals(downloadedHash, metadata.Sha, StringComparison.OrdinalIgnoreCase))
-                            {
-                                throw new InvalidDataException("OBS download failed its GitHub checksum verification.");
-                            }
-
-                            if (!IsValidZip(temporaryZipPath))
-                                throw new InvalidDataException("OBS download is not a valid ZIP archive.");
-
-                            // Replace the previous archive only after the new file has passed size,
-                            // checksum (when available), and ZIP central-directory validation.
-                            File.Move(temporaryZipPath, zipPath, overwrite: true);
-                            await File.WriteAllTextAsync(localHashPath, downloadedHash);
-                            await File.WriteAllTextAsync(localVersionPath, versionToDownload.Version);
-                            await SendFrontendMessage("ObsDownloadProgress", new { progress = 100, status = "downloading" });
-                            Log.Information($"OBS download complete ({totalBytesRead:N0} bytes)");
                         }
-                        finally
+                        await File.WriteAllTextAsync(temporaryVersionPath, versionToDownload.Version);
+
+                        long totalBytesRead = await DownloadObsArchiveAsync(
+                            httpClient,
+                            actualDownloadUrl,
+                            temporaryZipPath,
+                            metadata.Size,
+                            versionToDownload.Version);
+
+                        if (!IsValidZip(temporaryZipPath))
                         {
                             try { File.Delete(temporaryZipPath); } catch { }
+                            try { File.Delete(temporaryVersionPath); } catch { }
+                            throw new InvalidDataException("OBS download is not a valid ZIP archive.");
                         }
+
+                        if (!string.IsNullOrWhiteSpace(metadata.Sha256))
+                        {
+                            string downloadedSha256 = await ComputeSha256Async(temporaryZipPath);
+                            if (!string.Equals(downloadedSha256, metadata.Sha256, StringComparison.OrdinalIgnoreCase))
+                            {
+                                Log.Error($"OBS Git LFS checksum mismatch for {versionToDownload.Version}: expected {metadata.Sha256}, received {downloadedSha256}");
+                                try { File.Delete(temporaryZipPath); } catch { }
+                                try { File.Delete(temporaryVersionPath); } catch { }
+                                throw new InvalidDataException("OBS download failed its Git LFS checksum verification.");
+                            }
+                        }
+
+                        string downloadedHash = await ComputeGitBlobSha1Async(temporaryZipPath);
+                        if (!string.IsNullOrWhiteSpace(metadata.Sha)
+                            && !string.Equals(downloadedHash, metadata.Sha, StringComparison.OrdinalIgnoreCase))
+                        {
+                            Log.Error($"OBS GitHub blob checksum mismatch for {versionToDownload.Version}: expected {metadata.Sha}, received {downloadedHash}");
+                            try { File.Delete(temporaryZipPath); } catch { }
+                            try { File.Delete(temporaryVersionPath); } catch { }
+                            throw new InvalidDataException("OBS download failed its GitHub checksum verification.");
+                        }
+
+                        // Replace the previous archive only after size, checksum (when available),
+                        // and ZIP central-directory validation succeed.
+                        File.Move(temporaryZipPath, zipPath, overwrite: true);
+                        try { File.Delete(temporaryVersionPath); } catch { }
+                        await File.WriteAllTextAsync(localHashPath, downloadedHash);
+                        await File.WriteAllTextAsync(localVersionPath, versionToDownload.Version);
+                        await SendFrontendMessage("ObsDownloadProgress", new { progress = 100, status = "downloading" });
+                        Log.Information($"OBS download complete ({totalBytesRead:N0} bytes)");
                     }
                 }
 
@@ -4967,17 +4964,16 @@ namespace Segra.Backend.Recorder
             client.DefaultRequestHeaders.Accept.TryParseAdd("application/vnd.github.v3.json");
 
             Log.Information($"Fetching metadata for OBS version {versionLabel} from {metadataUrl}");
+            GitHubFileMetadata? metadata = null;
             try
             {
                 using var response = await client.GetAsync(metadataUrl);
                 if (response.IsSuccessStatusCode)
                 {
-                    var metadata = System.Text.Json.JsonSerializer.Deserialize<GitHubFileMetadata>(
+                    metadata = System.Text.Json.JsonSerializer.Deserialize<GitHubFileMetadata>(
                         await response.Content.ReadAsStringAsync());
-                    if (!string.IsNullOrWhiteSpace(metadata?.DownloadUrl))
-                        return metadata;
-
-                    Log.Warning($"GitHub returned incomplete OBS metadata for {versionLabel}; using raw file URL.");
+                    if (string.IsNullOrWhiteSpace(metadata?.DownloadUrl))
+                        Log.Warning($"GitHub returned incomplete OBS metadata for {versionLabel}; using fallback file URL.");
                 }
                 else
                 {
@@ -4989,10 +4985,31 @@ namespace Segra.Backend.Recorder
                 Log.Warning(ex, $"GitHub metadata request for OBS {versionLabel} failed; trying raw file URL.");
             }
 
+            // OBS archives in this repository are tracked by Git LFS. The Contents API reports
+            // the Git LFS pointer's Git blob SHA, while download_url serves the full archive, so
+            // that SHA cannot validate the downloaded ZIP. Read the tiny pointer to get its
+            // actual object SHA-256 and byte size before downloading the large file.
+            string rawUrl = BuildRawGitHubFileUrl(metadataUrl);
+            GitLfsPointer? lfsPointer = await TryReadGitLfsPointerAsync(client, rawUrl);
+            if (lfsPointer != null)
+            {
+                return new GitHubFileMetadata
+                {
+                    DownloadUrl = metadata?.DownloadUrl ?? BuildGitHubMediaFileUrl(metadataUrl),
+                    Sha = null,
+                    Sha256 = lfsPointer.Sha256,
+                    Size = lfsPointer.Size
+                };
+            }
+
+            if (!string.IsNullOrWhiteSpace(metadata?.DownloadUrl))
+                return metadata;
+
             return new GitHubFileMetadata
             {
-                DownloadUrl = BuildRawGitHubFileUrl(metadataUrl),
+                DownloadUrl = rawUrl,
                 Sha = null,
+                Sha256 = null,
                 Size = null
             };
         }
@@ -5020,6 +5037,186 @@ namespace Segra.Backend.Recorder
             return $"https://raw.githubusercontent.com/{segments[1]}/{segments[2]}/{Uri.EscapeDataString(branch)}/{filePath}";
         }
 
+        private static string BuildGitHubMediaFileUrl(string metadataUrl)
+        {
+            if (!Uri.TryCreate(metadataUrl, UriKind.Absolute, out var uri))
+                throw new InvalidOperationException("OBS metadata URL is invalid.");
+
+            string[] segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length < 5 || segments[0] != "repos" || segments[3] != "contents")
+                throw new InvalidOperationException("OBS metadata URL does not identify a GitHub repository file.");
+
+            string branch = uri.Query.TrimStart('?')
+                .Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Select(part => part.Split('=', 2))
+                .Where(part => part.Length == 2 && Uri.UnescapeDataString(part[0]) == "ref")
+                .Select(part => Uri.UnescapeDataString(part[1].Replace("+", " ")))
+                .FirstOrDefault() ?? "main";
+            string filePath = string.Join("/", segments.Skip(4));
+            return $"https://media.githubusercontent.com/media/{segments[1]}/{segments[2]}/{Uri.EscapeDataString(branch)}/{filePath}";
+        }
+
+        private static async Task<GitLfsPointer?> TryReadGitLfsPointerAsync(HttpClient client, string rawUrl)
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, rawUrl);
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1023);
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                if (!response.IsSuccessStatusCode)
+                    return null;
+
+                await using var stream = await response.Content.ReadAsStreamAsync();
+                byte[] buffer = new byte[1024];
+                int totalRead = 0;
+                while (totalRead < buffer.Length)
+                {
+                    int read = await stream.ReadAsync(buffer, totalRead, buffer.Length - totalRead);
+                    if (read == 0)
+                        break;
+                    totalRead += read;
+                }
+
+                string text = Encoding.UTF8.GetString(buffer, 0, totalRead);
+                if (!text.StartsWith("version https://git-lfs.github.com/spec/v1", StringComparison.Ordinal))
+                    return null;
+
+                string? sha256 = null;
+                long? size = null;
+                foreach (string line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (line.StartsWith("oid sha256:", StringComparison.Ordinal))
+                        sha256 = line[11..].Trim();
+                    else if (line.StartsWith("size ", StringComparison.Ordinal)
+                        && long.TryParse(line[5..].Trim(), out long parsedSize))
+                        size = parsedSize;
+                }
+
+                return sha256 is { Length: 64 } && size.HasValue
+                    ? new GitLfsPointer(sha256, size.Value)
+                    : null;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+            {
+                Log.Warning(ex, "Could not read the OBS Git LFS pointer metadata");
+                return null;
+            }
+        }
+
+        private static async Task<long> DownloadObsArchiveAsync(
+            HttpClient client,
+            string downloadUrl,
+            string temporaryPath,
+            long? expectedSize,
+            string versionLabel)
+        {
+            const int maximumAttempts = 5;
+            const int bufferSize = 128 * 1024;
+            long? totalSize = expectedSize;
+            int lastReportedProgress = -1;
+
+            for (int attempt = 1; attempt <= maximumAttempts; attempt++)
+            {
+                long existingBytes = File.Exists(temporaryPath) ? new FileInfo(temporaryPath).Length : 0;
+                if (totalSize.HasValue && existingBytes > totalSize.Value)
+                {
+                    File.Delete(temporaryPath);
+                    existingBytes = 0;
+                }
+
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+                    if (existingBytes > 0)
+                        request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(existingBytes, null);
+
+                    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                    if (response.StatusCode == System.Net.HttpStatusCode.RequestedRangeNotSatisfiable
+                        && totalSize.HasValue && existingBytes == totalSize.Value)
+                    {
+                        return existingBytes;
+                    }
+
+                    if (response.StatusCode == System.Net.HttpStatusCode.RequestedRangeNotSatisfiable)
+                    {
+                        try { File.Delete(temporaryPath); } catch { }
+                        if (attempt < maximumAttempts)
+                            continue;
+                    }
+
+                    bool append = existingBytes > 0
+                        && response.StatusCode == System.Net.HttpStatusCode.PartialContent
+                        && response.Content.Headers.ContentRange?.From == existingBytes;
+
+                    if (existingBytes > 0 && response.StatusCode == System.Net.HttpStatusCode.PartialContent && !append)
+                    {
+                        File.Delete(temporaryPath);
+                        if (attempt < maximumAttempts)
+                            continue;
+                    }
+                    else if (existingBytes > 0 && !append)
+                    {
+                        // The server ignored the range request. Start over so bytes are not duplicated.
+                        existingBytes = 0;
+                    }
+
+                    response.EnsureSuccessStatusCode();
+                    long? responseLength = response.Content.Headers.ContentLength;
+                    totalSize ??= response.Content.Headers.ContentRange?.Length
+                        ?? (responseLength.HasValue ? existingBytes + responseLength.Value : null);
+
+                    using (var contentStream = await response.Content.ReadAsStreamAsync())
+                    using (var fileStream = new FileStream(
+                        temporaryPath,
+                        append ? FileMode.Append : FileMode.Create,
+                        FileAccess.Write,
+                        FileShare.None,
+                        bufferSize,
+                        useAsync: true))
+                    {
+                        byte[] buffer = new byte[bufferSize];
+                        int bytesRead;
+                        while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                        {
+                            await fileStream.WriteAsync(buffer, 0, bytesRead);
+                            existingBytes += bytesRead;
+
+                            if (totalSize > 0)
+                            {
+                                int progress = (int)Math.Min(99, (existingBytes * 100) / totalSize.Value);
+                                if (progress != lastReportedProgress)
+                                {
+                                    lastReportedProgress = progress;
+                                    await SendFrontendMessage("ObsDownloadProgress", new { progress, status = "downloading" });
+                                }
+                            }
+                        }
+                    }
+
+                    long downloadedSize = new FileInfo(temporaryPath).Length;
+                    if (totalSize.HasValue && downloadedSize < totalSize.Value && attempt < maximumAttempts)
+                    {
+                        Log.Warning($"OBS {versionLabel} download stopped at {downloadedSize:N0} of {totalSize.Value:N0} bytes; resuming (attempt {attempt + 1}/{maximumAttempts})");
+                        await Task.Delay(TimeSpan.FromSeconds(Math.Min(attempt * 2, 10)));
+                        continue;
+                    }
+
+                    if (totalSize.HasValue && downloadedSize != totalSize.Value)
+                        throw new InvalidDataException($"OBS download size mismatch: received {downloadedSize} of {totalSize.Value} bytes.");
+
+                    return downloadedSize;
+                }
+                catch (Exception ex) when ((ex is HttpRequestException or IOException or TaskCanceledException) && attempt < maximumAttempts)
+                {
+                    long partialBytes = File.Exists(temporaryPath) ? new FileInfo(temporaryPath).Length : 0;
+                    Log.Warning(ex, $"OBS {versionLabel} download interrupted at {partialBytes:N0} bytes; retrying (attempt {attempt + 1}/{maximumAttempts})");
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(attempt * 2, 10)));
+                }
+            }
+
+            throw new IOException($"OBS {versionLabel} download did not complete after {maximumAttempts} attempts.");
+        }
+
         private static async Task<string> ComputeGitBlobSha1Async(string filePath)
         {
             await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, true);
@@ -5034,6 +5231,20 @@ namespace Segra.Backend.Recorder
 
             return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
         }
+
+        private static async Task<string> ComputeSha256Async(string filePath)
+        {
+            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, true);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] buffer = new byte[128 * 1024];
+            int bytesRead;
+            while ((bytesRead = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                hash.AppendData(buffer, 0, bytesRead);
+
+            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        }
+
+        private sealed record GitLfsPointer(string Sha256, long Size);
 
         private static bool IsValidZip(string filePath)
         {
@@ -5052,6 +5263,7 @@ namespace Segra.Backend.Recorder
         {
             [System.Text.Json.Serialization.JsonPropertyName("sha")]
             public string? Sha { get; set; }
+            public string? Sha256 { get; set; }
             [System.Text.Json.Serialization.JsonPropertyName("download_url")]
             public required string DownloadUrl { get; set; }
             [System.Text.Json.Serialization.JsonPropertyName("size")]
