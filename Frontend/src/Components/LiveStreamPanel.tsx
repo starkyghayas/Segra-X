@@ -139,7 +139,7 @@ export default function LiveStreamPanel() {
 
   return (
     <section
-      className="mx-6 mt-6 mb-4 rounded-xl border border-base-300 bg-base-200 p-5 shadow-sm"
+      className="mx-6 mt-6 mb-4 rounded-lg border border-base-400 bg-base-300 p-4 shadow-md"
       aria-label="Live Streaming"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -150,8 +150,8 @@ export default function LiveStreamPanel() {
             <Radio size={20} />
           </span>
           <div>
-            <h2 className="text-lg font-semibold text-base-content">Live Streaming</h2>
-            <p className="text-sm text-base-content/65">
+            <h2 className="text-xl font-semibold text-base-content">Live Streaming</h2>
+            <p className="text-sm text-base-content/70">
               Stream to multiple platforms from one session.
             </p>
           </div>
@@ -167,7 +167,7 @@ export default function LiveStreamPanel() {
         <div
           role="status"
           aria-live="polite"
-          className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-sm text-success"
+          className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-base text-success"
         >
           <span className="flex items-center gap-2">
             <Check size={16} /> {notification}
@@ -182,73 +182,100 @@ export default function LiveStreamPanel() {
         </div>
       )}
 
-      <div className="mt-4 space-y-3">
-        {destinations.map((destination) => (
-          <div
-            key={destination.id}
-            className="grid grid-cols-1 items-end gap-3 rounded-lg bg-base-300/60 p-3 md:grid-cols-[150px_minmax(180px,1fr)_minmax(180px,1fr)_40px]"
-          >
-            <label className="form-control">
-              <span className="label-text mb-1 text-xs">Platform</span>
-              <select
-                className="select select-bordered select-sm w-full"
-                value={destination.platform}
-                disabled={active || busy}
-                onChange={(event) => {
-                  const platform = event.target.value as Platform;
-                  updateDestination(destination.id, { platform, server: defaults[platform] });
-                }}
-              >
-                {(['YouTube', 'Twitch', 'Facebook', 'Custom RTMP'] as Platform[]).map(
-                  (platform) => (
-                    <option key={platform}>{platform}</option>
-                  ),
-                )}
-              </select>
-            </label>
-            <label className="form-control">
-              <span className="label-text mb-1 text-xs">RTMP server URL</span>
-              <input
-                className="input input-bordered input-sm w-full"
-                value={destination.server}
-                placeholder="rtmps://server/app"
-                disabled={active || busy}
-                onChange={(event) =>
-                  updateDestination(destination.id, { server: event.target.value })
-                }
-              />
-            </label>
-            <label className="form-control">
-              <span className="label-text mb-1 text-xs">Stream key</span>
-              <input
-                className="input input-bordered input-sm w-full"
-                type="password"
-                autoComplete="new-password"
-                value={destination.key}
-                placeholder="Paste stream key"
-                disabled={active || busy}
-                onChange={(event) => updateDestination(destination.id, { key: event.target.value })}
-              />
-            </label>
-            <button
-              className="btn btn-ghost btn-sm btn-square text-base-content/60"
-              aria-label="Remove destination"
-              disabled={active || busy || destinations.length === 1}
-              onClick={() =>
-                setDestinations((current) => current.filter((item) => item.id !== destination.id))
-              }
-            >
-              <Trash2 size={16} />
-            </button>
+      <div className="mt-4 space-y-4">
+        {destinations.map((destination, index) => (
+          <div key={destination.id} className="rounded-lg border border-base-400 bg-base-200 p-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="form-control w-full">
+                <label
+                  htmlFor={`live-platform-${destination.id}`}
+                  className="label text-base-content px-0 !block"
+                >
+                  <span className="label-text">Platform</span>
+                </label>
+                <select
+                  id={`live-platform-${destination.id}`}
+                  className="select select-bordered bg-base-200 w-full outline-none focus:border-base-400"
+                  value={destination.platform}
+                  disabled={active || busy}
+                  onChange={(event) => {
+                    const platform = event.target.value as Platform;
+                    updateDestination(destination.id, { platform, server: defaults[platform] });
+                  }}
+                >
+                  {(['YouTube', 'Twitch', 'Facebook', 'Custom RTMP'] as Platform[]).map(
+                    (platform) => (
+                      <option key={platform}>{platform}</option>
+                    ),
+                  )}
+                </select>
+              </div>
+              <div className="form-control w-full">
+                <label
+                  htmlFor={`live-server-${destination.id}`}
+                  className="label text-base-content px-0 !block"
+                >
+                  <span className="label-text">RTMP server URL</span>
+                </label>
+                <input
+                  id={`live-server-${destination.id}`}
+                  className="input input-bordered bg-base-200 w-full outline-none focus:border-base-400"
+                  value={destination.server}
+                  placeholder="rtmps://server/app"
+                  disabled={active || busy}
+                  onChange={(event) =>
+                    updateDestination(destination.id, { server: event.target.value })
+                  }
+                />
+              </div>
+              <div className="form-control w-full md:col-span-2">
+                <div className="mb-1 flex items-center justify-between">
+                  <label
+                    htmlFor={`live-key-${destination.id}`}
+                    className="font-medium text-base-content"
+                  >
+                    Stream key
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm btn-square text-base-content/60"
+                    aria-label={`Remove platform ${index + 1}`}
+                    disabled={active || busy || destinations.length === 1}
+                    onClick={() =>
+                      setDestinations((current) =>
+                        current.filter((item) => item.id !== destination.id),
+                      )
+                    }
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+                <input
+                  id={`live-key-${destination.id}`}
+                  className="input input-bordered bg-base-200 w-full outline-none focus:border-base-400"
+                  type="password"
+                  autoComplete="new-password"
+                  value={destination.key}
+                  placeholder="Paste stream key"
+                  disabled={active || busy}
+                  onChange={(event) =>
+                    updateDestination(destination.id, { key: event.target.value })
+                  }
+                />
+              </div>
+            </div>
           </div>
         ))}
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-3 rounded-lg bg-base-300/60 p-3 md:grid-cols-2">
-        <label className="form-control">
-          <span className="label-text mb-1 text-xs">Capture source</span>
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="form-control w-full">
+          <label htmlFor="live-capture-source" className="label text-base-content px-0 !block">
+            <span className="label-text">Capture source</span>
+          </label>
           <select
-            className="select select-bordered select-sm w-full"
+            id="live-capture-source"
+            className="select select-bordered bg-base-200 w-full outline-none focus:border-base-400"
             value={captureSource}
             disabled={active || busy}
             onChange={(event) => setCaptureSource(event.target.value as CaptureSource)}
@@ -258,18 +285,21 @@ export default function LiveStreamPanel() {
               Game window{appState.platform === 'linux' ? ' (Windows only)' : ''}
             </option>
           </select>
-          <span className="label-text-alt mt-1 text-base-content/55">
+          <div className="mt-1 px-1 text-xs opacity-70 leading-snug">
             {captureSource === 'Game'
               ? 'Focus the game before starting.'
               : 'Desktop capture uses the selected display.'}
-          </span>
-        </label>
+          </div>
+        </div>
 
         {captureSource === 'Desktop' ? (
-          <label className="form-control">
-            <span className="label-text mb-1 text-xs">Display</span>
+          <div className="form-control w-full">
+            <label htmlFor="live-display" className="label text-base-content px-0 !block">
+              <span className="label-text">Display</span>
+            </label>
             <select
-              className="select select-bordered select-sm w-full"
+              id="live-display"
+              className="select select-bordered bg-base-200 w-full outline-none focus:border-base-400"
               value={selectedDisplayId}
               disabled={active || busy || appState.displays.length === 0}
               onChange={(event) => selectDisplay(event.target.value)}
@@ -281,36 +311,75 @@ export default function LiveStreamPanel() {
                 </option>
               ))}
             </select>
-          </label>
+          </div>
         ) : (
-          <div className="flex items-center gap-2 rounded-md border border-base-300 px-3 text-sm text-base-content/70">
-            <Gamepad2 size={17} /> Focused game window
+          <div className="form-control w-full">
+            <div className="label text-base-content px-0 !block">
+              <span className="label-text">Game window</span>
+            </div>
+            <div className="input input-bordered bg-base-200 w-full flex items-center gap-2">
+              <Gamepad2 size={18} className="opacity-70" /> Focused game window
+            </div>
           </div>
         )}
-
-        <label className="form-control">
-          <span className="label-text mb-1 text-xs">Stream quality</span>
-          <select
-            className="select select-bordered select-sm w-full"
-            value={qualityPreset}
-            disabled={active || busy}
-            onChange={(event) =>
-              setQualityPreset(event.target.value as 'Recommended' | 'High quality')
-            }
-          >
-            <option>Recommended</option>
-            <option>High quality</option>
-          </select>
-          <span className="label-text-alt mt-1 text-base-content/55">
-            Matches the capture resolution. High quality uses more upload bandwidth.
-          </span>
-        </label>
       </div>
+
+      <div className="mt-4">
+        <div className="label text-base-content px-0 !block">
+          <span className="label-text">Stream quality</span>
+        </div>
+        <div
+          role="group"
+          aria-label="Stream quality presets"
+          className="grid grid-cols-1 gap-3 md:grid-cols-2"
+        >
+          <button
+            type="button"
+            aria-pressed={qualityPreset === 'Recommended'}
+            className={`rounded-lg border bg-base-200 p-3 text-left transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60 ${qualityPreset === 'Recommended' ? 'border-primary' : 'border-base-400 hover:bg-base-300'}`}
+            disabled={active || busy}
+            onClick={() => setQualityPreset('Recommended')}
+          >
+            <span className="block font-semibold">Recommended</span>
+            <span className="mt-1 block text-xs opacity-70">Balanced quality and bandwidth</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={qualityPreset === 'High quality'}
+            className={`rounded-lg border bg-base-200 p-3 text-left transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60 ${qualityPreset === 'High quality' ? 'border-primary' : 'border-base-400 hover:bg-base-300'}`}
+            disabled={active || busy}
+            onClick={() => setQualityPreset('High quality')}
+          >
+            <span className="block font-semibold">High quality</span>
+            <span className="mt-1 block text-xs opacity-70">
+              Higher bitrate, more upload bandwidth
+            </span>
+          </button>
+        </div>
+        <div className="mt-1 px-1 text-xs opacity-70 leading-snug">
+          Matches the capture resolution. High quality uses more upload bandwidth.
+        </div>
+      </div>
+
+      <label className="mt-4 flex cursor-pointer items-center gap-3 rounded-lg border border-base-400 bg-base-200 p-3">
+        <input
+          type="checkbox"
+          className="checkbox checkbox-primary checkbox-sm"
+          checked={recordLocally}
+          disabled={active || busy}
+          onChange={(event) => setRecordLocally(event.target.checked)}
+        />
+        <div>
+          <div className="font-semibold">Record locally while streaming</div>
+          <div className="text-sm opacity-70">Save a local copy during the live session.</div>
+        </div>
+      </label>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
           <button
-            className="btn btn-ghost btn-sm gap-2"
+            type="button"
+            className="btn btn-ghost gap-2"
             disabled={active || busy || destinations.length >= 5}
             onClick={() =>
               setDestinations((current) => [
@@ -319,38 +388,29 @@ export default function LiveStreamPanel() {
               ])
             }
           >
-            <Plus size={16} /> Add platform
+            <Plus size={18} /> Add platform
           </button>
-          <label className="flex cursor-pointer items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="toggle toggle-sm toggle-primary"
-              checked={recordLocally}
-              disabled={active || busy}
-              onChange={(event) => setRecordLocally(event.target.checked)}
-            />
-            Record locally while streaming
-          </label>
         </div>
         {active ? (
           <button
-            className="btn btn-error btn-sm gap-2"
+            type="button"
+            className="btn btn-error gap-2"
             disabled={busy}
             onClick={() => {
               setBusy(true);
               sendMessageToBackend('StopLiveStreams');
             }}
           >
-            <Square size={15} /> Stop live session
+            <Square size={16} /> Stop live session
           </button>
         ) : (
-          <button className="btn btn-primary btn-sm" disabled={!canStart} onClick={start}>
+          <button type="button" className="btn btn-primary" disabled={!canStart} onClick={start}>
             {busy ? <span className="loading loading-spinner loading-xs" /> : <Radio size={16} />}
             Start live session
           </button>
         )}
       </div>
-      <p className="mt-3 text-xs text-base-content/55">
+      <p className="mt-3 px-1 text-xs opacity-70 leading-snug">
         Custom RTMP works with platforms that provide an RTMP or RTMPS ingest server. Each
         destination uses a separate encoder.
       </p>
@@ -363,13 +423,13 @@ export default function LiveStreamPanel() {
       {active && (
         <div
           role="status"
-          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-sm"
+          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2"
         >
           <span className="flex items-center gap-2 font-medium text-success">
             <span className="h-2 w-2 animate-pulse rounded-full bg-success" />
             Live session is active
           </span>
-          <span className="text-base-content/70">
+          <span className="text-sm text-base-content/70">
             {streamStatus.running} of {streamStatus.total} destinations live · {streamStatus.health}
           </span>
         </div>

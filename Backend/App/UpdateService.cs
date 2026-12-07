@@ -51,6 +51,8 @@ namespace Segra.Backend.App
         private static DateTime _lastUpdateCheckUtc = DateTime.MinValue;
         private static DateTime _lastReleaseNotesFetchUtc = DateTime.MinValue;
         private static List<object>? _cachedReleaseNotesList = null;
+        private static bool _releaseNotesCacheLoaded;
+        private static readonly SemaphoreSlim _releaseNotesGate = new(1, 1);
         private static readonly object _updateProgressLock = new();
         private static object? _currentUpdateProgress = null;
 
@@ -114,6 +116,14 @@ namespace Segra.Backend.App
 
         public static async Task<bool> UpdateAppIfNecessary(bool forceCheck = false)
         {
+            NuGet.Versioning.SemanticVersion currentVersion = GetCurrentVersion();
+            if (currentVersion.ReleaseLabels.Any(label => string.Equals(label, "test", StringComparison.OrdinalIgnoreCase)))
+            {
+                Core.Models.AppState.Instance.IsCheckingForUpdates = false;
+                Log.Information($"Skipping update check for test build {currentVersion}; test builds do not auto-update from production releases");
+                return false;
+            }
+
             if (IsLocalBuild)
             {
                 Log.Information("Skipping update check: local build");
@@ -182,7 +192,7 @@ namespace Segra.Backend.App
                 LatestUpdateInfo = newVersion;
 
                 // Fetch latest release notes immediately so the UI has fresh data while showing the update
-                _ = Task.Run(() => GetReleaseNotes(forceCheck: true));
+                _ = Task.Run(() => GetReleaseNotes());
 
                 string targetVersion = newVersion.TargetFullRelease.Version.ToString();
 
@@ -353,6 +363,12 @@ namespace Segra.Backend.App
                     return false;
                 }
 
+                if (current.ReleaseLabels.Any(label => string.Equals(label, "test", StringComparison.OrdinalIgnoreCase)))
+                {
+                    Log.Warning($"Force reinstall aborted: test build {current} is not published in the production update feed");
+                    return false;
+                }
+
                 string? appId = UpdateManager.AppId;
                 string channel = VelopackRuntimeInfo.SystemOs.GetOsShortName();
 
@@ -409,18 +425,17 @@ namespace Segra.Backend.App
 
         public static async Task GetReleaseNotes(bool forceCheck = false)
         {
-            if (!forceCheck && _cachedReleaseNotesList != null && DateTime.UtcNow - _lastReleaseNotesFetchUtc < UpdateCheckCacheTtl)
-            {
-                Log.Information($"Using cached release notes from {_lastReleaseNotesFetchUtc:O} (TTL {UpdateCheckCacheTtl.TotalHours}h), resending to frontend");
-                await MessageService.SendFrontendMessage("ReleaseNotes", new
-                {
-                    releaseNotesList = _cachedReleaseNotesList
-                });
-                return;
-            }
-
+            await _releaseNotesGate.WaitAsync();
             try
             {
+                await LoadReleaseNotesCacheAsync();
+                if (!forceCheck && _cachedReleaseNotesList != null && DateTime.UtcNow - _lastReleaseNotesFetchUtc < UpdateCheckCacheTtl)
+                {
+                    Log.Information($"Using cached release notes from {_lastReleaseNotesFetchUtc:O} (TTL {UpdateCheckCacheTtl.TotalHours}h), resending to frontend");
+                    await SendReleaseNotesToFrontendAsync(_cachedReleaseNotesList);
+                    return;
+                }
+
                 Log.Information("Getting release notes from GitHub API");
 
                 NuGet.Versioning.SemanticVersion currentVersion = GetCurrentVersion();
@@ -428,6 +443,7 @@ namespace Segra.Backend.App
                 Log.Information($"Current version: {currentVersion}");
 
                 using var httpClient = new HttpClient();
+                httpClient.Timeout = TimeSpan.FromSeconds(15);
                 httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github.v3+json"));
                 httpClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Segra", currentVersion.ToString()));
 
@@ -495,20 +511,101 @@ namespace Segra.Backend.App
                     }
                 }
 
-                // Send release notes to frontend
-                _ = MessageService.SendFrontendMessage("ReleaseNotes", new
-                {
-                    releaseNotesList
-                });
-
                 _cachedReleaseNotesList = releaseNotesList;
                 _lastReleaseNotesFetchUtc = DateTime.UtcNow;
+                _releaseNotesCacheLoaded = true;
+                await SaveReleaseNotesCacheAsync(releaseNotesList);
+                await SendReleaseNotesToFrontendAsync(releaseNotesList);
                 Log.Information($"Sent {releaseNotesList.Count} release notes to frontend");
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "Error getting release notes from GitHub API");
+
+                if (_cachedReleaseNotesList != null)
+                {
+                    // Keep the last known release notes visible while GitHub is unavailable or
+                    // rate-limited, and avoid repeating the same failed request on every reopen.
+                    _lastReleaseNotesFetchUtc = DateTime.UtcNow;
+                    await TouchReleaseNotesCacheAsync();
+                    Log.Warning("Sending cached release notes after the GitHub request failed");
+                    await SendReleaseNotesToFrontendAsync(_cachedReleaseNotesList);
+                }
             }
+            finally
+            {
+                _releaseNotesGate.Release();
+            }
+        }
+
+        private static string GetReleaseNotesCachePath()
+        {
+            string appDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Segra");
+            return Path.Combine(appDataDir, "release-notes.json");
+        }
+
+        private static async Task LoadReleaseNotesCacheAsync()
+        {
+            if (_releaseNotesCacheLoaded)
+                return;
+
+            _releaseNotesCacheLoaded = true;
+            string path = GetReleaseNotesCachePath();
+            if (!File.Exists(path))
+                return;
+
+            try
+            {
+                string json = await File.ReadAllTextAsync(path);
+                List<JsonElement>? cached = JsonSerializer.Deserialize<List<JsonElement>>(json);
+                if (cached == null || cached.Count == 0)
+                    return;
+
+                _cachedReleaseNotesList = cached.Cast<object>().ToList();
+                _lastReleaseNotesFetchUtc = File.GetLastWriteTimeUtc(path);
+                Log.Information($"Loaded {_cachedReleaseNotesList.Count} cached release notes");
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not read cached release notes");
+            }
+        }
+
+        private static async Task SaveReleaseNotesCacheAsync(List<object> releaseNotesList)
+        {
+            try
+            {
+                string path = GetReleaseNotesCachePath();
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                string temporaryPath = path + ".tmp";
+                await File.WriteAllTextAsync(temporaryPath, JsonSerializer.Serialize(releaseNotesList));
+                File.Move(temporaryPath, path, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not save cached release notes");
+            }
+        }
+
+        private static Task TouchReleaseNotesCacheAsync()
+        {
+            try
+            {
+                string path = GetReleaseNotesCachePath();
+                if (File.Exists(path))
+                    File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not update cached release notes timestamp");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        private static Task SendReleaseNotesToFrontendAsync(List<object> releaseNotesList)
+        {
+            return MessageService.SendFrontendMessage("ReleaseNotes", new { releaseNotesList });
         }
 
         // GitHub releases API response. Only the fields consumed by GetReleaseNotes are modelled;

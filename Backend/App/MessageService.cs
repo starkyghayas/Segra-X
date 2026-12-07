@@ -44,6 +44,7 @@ namespace Segra.Backend.App
             "GameList",
             "AppVersion",
             "UpdateProgress",
+            "ObsDownloadProgress",
             "ReleaseNotes",
             "pong",
             "RecordingPreviewState",

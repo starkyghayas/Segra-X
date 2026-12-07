@@ -58,6 +58,13 @@ namespace Segra.Backend.Windows.Input.HotkeyBroker
                 HotkeyProtocol.WriteMessage(writer, BrokerMessage.Shutdown);
                 return true;
             }
+            catch (EndOfStreamException)
+            {
+                // The broker may exit between the process check and pipe handshake during an
+                // update. Treat a closed pipe as a completed shutdown request, not a retryable error.
+                Log.Debug("Hotkey broker closed its pipe before the shutdown handshake completed");
+                return true;
+            }
             catch (Exception ex)
             {
                 // No broker waiting; WaitForExit still lets an older broker time out on its own.

@@ -15,6 +15,8 @@ using Segra.Backend.Shared;
 using Segra.Backend.Platform;
 using System.Net.Http.Json;
 using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
 using ObsKit.NET.Native.Types;
 using Segra.Backend.Core.Models;
 using System.Threading.Channels;
@@ -4728,7 +4730,15 @@ namespace Segra.Backend.Recorder
                 // We need to reinstall the Segra app to apply the update, because all OBS resources are placed in the app directory
                 Settings.Instance.PendingOBSUpdate = true;
                 SettingsService.SaveSettings();
-                await UpdateService.ForceReinstallCurrentVersionAsync();
+                bool reinstallScheduled = await UpdateService.ForceReinstallCurrentVersionAsync();
+                if (!reinstallScheduled)
+                {
+                    Settings.Instance.PendingOBSUpdate = false;
+                    SettingsService.SaveSettings();
+                    await ShowModal("OBS Update", "The OBS update could not be scheduled. Please check for a Segra update and try again.", "error");
+                    return;
+                }
+
                 await ShowModal("OBS Update", "Please restart Segra to apply the update.");
                 return;
             }
@@ -4751,6 +4761,7 @@ namespace Segra.Backend.Recorder
 
             string zipPath = Path.Combine(appDataDir, "obs.zip");
             string localHashPath = Path.Combine(appDataDir, "obs.hash");
+            string localVersionPath = Path.Combine(appDataDir, "obs.version");
             bool needsDownload = true;
 
             // Determine which version to download
@@ -4783,75 +4794,114 @@ namespace Segra.Backend.Recorder
             // Download the selected or latest version
             if (versionToDownload != null)
             {
+                // Keep auto-updates from restarting Segra halfway through the OBS download or
+                // extraction. The automatic updater checks this shared work counter before swap.
+                using var installerWork = BackgroundWork.Begin();
+
                 Log.Information($"Using OBS version: {versionToDownload.Version}");
                 string metadataUrl = versionToDownload.Url; // This is the GitHub metadata URL
+
+                if (!isUpdate && File.Exists(zipPath) && File.Exists(localHashPath) && File.Exists(localVersionPath))
+                {
+                    try
+                    {
+                        string cachedVersion = (await File.ReadAllTextAsync(localVersionPath)).Trim();
+                        string cachedHash = (await File.ReadAllTextAsync(localHashPath)).Trim();
+                        if (cachedVersion == versionToDownload.Version && !string.IsNullOrWhiteSpace(cachedHash))
+                        {
+                            string actualHash = await ComputeGitBlobSha1Async(zipPath);
+                            if (string.Equals(actualHash, cachedHash, StringComparison.OrdinalIgnoreCase) && IsValidZip(zipPath))
+                            {
+                                needsDownload = false;
+                                Log.Information($"Verified cached OBS {cachedVersion} archive. Skipping download.");
+                            }
+                            else
+                            {
+                                Log.Warning("Cached OBS archive failed its integrity check; downloading a clean copy.");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning(ex, "Could not verify cached OBS archive; downloading a clean copy.");
+                    }
+                }
 
                 using (var httpClient = new HttpClient())
                 {
                     httpClient.Timeout = Timeout.InfiniteTimeSpan;
 
-                    // Fetch the metadata from GitHub to resolve the real download URL + hash.
-                    var metadata = await FetchGitHubFileMetadataAsync(httpClient, metadataUrl, versionToDownload.Version);
-                    string remoteHash = metadata.Sha;
-                    string actualDownloadUrl = metadata.DownloadUrl;
-
-                    // Check if we already have the file with the correct hash
-                    if (!isUpdate && File.Exists(zipPath) && File.Exists(localHashPath))
-                    {
-                        string localHash = await File.ReadAllTextAsync(localHashPath);
-                        if (localHash == remoteHash)
-                        {
-                            Log.Information("Found existing obs.zip with matching hash. Skipping download.");
-                            needsDownload = false;
-                        }
-                        else
-                        {
-                            Log.Information("Found existing obs.zip but hash doesn't match. Downloading new version.");
-                            needsDownload = true;
-                        }
-                    }
-
-                    // If this is an update or we need to download, proceed with download
                     if (needsDownload)
                     {
+                        // Use a verified cache without spending a GitHub API request. When the
+                        // unauthenticated API is rate limited, resolve the same repository file
+                        // through raw.githubusercontent.com instead.
+                        var metadata = await FetchGitHubFileMetadataAsync(httpClient, metadataUrl, versionToDownload.Version);
+                        string actualDownloadUrl = metadata.DownloadUrl;
                         Log.Information($"Downloading OBS version {versionToDownload.Version}");
 
-                        httpClient.DefaultRequestHeaders.Clear();
-
-                        // Download with progress reporting
-                        using var downloadResponse = await httpClient.GetAsync(actualDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
-                        downloadResponse.EnsureSuccessStatusCode();
-
-                        var totalBytes = downloadResponse.Content.Headers.ContentLength ?? -1L;
-                        using var contentStream = await downloadResponse.Content.ReadAsStreamAsync();
-                        using var fileStream = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
-
-                        var buffer = new byte[8192];
-                        long totalBytesRead = 0;
-                        int bytesRead;
-                        int lastReportedProgress = -1;
-
-                        while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                        string temporaryZipPath = Path.Combine(appDataDir, $"obs.zip.{Environment.ProcessId}.download");
+                        try { File.Delete(temporaryZipPath); } catch { }
+                        try
                         {
-                            await fileStream.WriteAsync(buffer, 0, bytesRead);
-                            totalBytesRead += bytesRead;
+                            using var downloadResponse = await httpClient.GetAsync(actualDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
+                            downloadResponse.EnsureSuccessStatusCode();
 
-                            if (totalBytes > 0)
+                            long? responseLength = downloadResponse.Content.Headers.ContentLength;
+                            long? totalBytes = metadata.Size ?? responseLength;
+                            long totalBytesRead = 0;
+                            int lastReportedProgress = -1;
+                            var buffer = new byte[128 * 1024];
+
+                            using (var contentStream = await downloadResponse.Content.ReadAsStreamAsync())
+                            using (var fileStream = new FileStream(temporaryZipPath, FileMode.Create, FileAccess.Write, FileShare.None, buffer.Length, true))
                             {
-                                int progress = (int)((totalBytesRead * 100) / totalBytes);
-                                // Only send update if progress changed (avoid flooding)
-                                if (progress != lastReportedProgress)
+                                int bytesRead;
+                                while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
                                 {
-                                    lastReportedProgress = progress;
-                                    await SendFrontendMessage("ObsDownloadProgress", new { progress, status = "downloading" });
+                                    await fileStream.WriteAsync(buffer, 0, bytesRead);
+                                    totalBytesRead += bytesRead;
+
+                                    if (totalBytes > 0)
+                                    {
+                                        int progress = (int)Math.Min(99, (totalBytesRead * 100) / totalBytes.Value);
+                                        if (progress != lastReportedProgress)
+                                        {
+                                            lastReportedProgress = progress;
+                                            await SendFrontendMessage("ObsDownloadProgress", new { progress, status = "downloading" });
+                                        }
+                                    }
                                 }
                             }
+
+                            if ((metadata.Size.HasValue && totalBytesRead != metadata.Size.Value)
+                                || (responseLength.HasValue && totalBytesRead != responseLength.Value))
+                            {
+                                throw new InvalidDataException($"OBS download size mismatch: received {totalBytesRead} bytes.");
+                            }
+
+                            string downloadedHash = await ComputeGitBlobSha1Async(temporaryZipPath);
+                            if (!string.IsNullOrWhiteSpace(metadata.Sha)
+                                && !string.Equals(downloadedHash, metadata.Sha, StringComparison.OrdinalIgnoreCase))
+                            {
+                                throw new InvalidDataException("OBS download failed its GitHub checksum verification.");
+                            }
+
+                            if (!IsValidZip(temporaryZipPath))
+                                throw new InvalidDataException("OBS download is not a valid ZIP archive.");
+
+                            // Replace the previous archive only after the new file has passed size,
+                            // checksum (when available), and ZIP central-directory validation.
+                            File.Move(temporaryZipPath, zipPath, overwrite: true);
+                            await File.WriteAllTextAsync(localHashPath, downloadedHash);
+                            await File.WriteAllTextAsync(localVersionPath, versionToDownload.Version);
+                            await SendFrontendMessage("ObsDownloadProgress", new { progress = 100, status = "downloading" });
+                            Log.Information($"OBS download complete ({totalBytesRead:N0} bytes)");
                         }
-
-                        // Save the hash for future reference
-                        await File.WriteAllTextAsync(localHashPath, remoteHash);
-
-                        Log.Information("Download complete");
+                        finally
+                        {
+                            try { File.Delete(temporaryZipPath); } catch { }
+                        }
                     }
                 }
 
@@ -4890,7 +4940,11 @@ namespace Segra.Backend.Recorder
                 }
                 catch (Exception ex)
                 {
-                    Log.Error($"Failed to extract OBS: {ex.Message}");
+                    Log.Error(ex, "Failed to extract OBS archive");
+                    // A failed extraction must not make the saved sidecar look like a usable
+                    // install on the next launch; the archive will be downloaded and verified again.
+                    try { File.Delete(localHashPath); } catch { }
+                    try { File.Delete(localVersionPath); } catch { }
                     await ShowModal("OBS Update", "Failed to apply OBS update. Please try again.", "error");
                     throw;
                 }
@@ -4913,29 +4967,95 @@ namespace Segra.Backend.Recorder
             client.DefaultRequestHeaders.Accept.TryParseAdd("application/vnd.github.v3.json");
 
             Log.Information($"Fetching metadata for OBS version {versionLabel} from {metadataUrl}");
-            var response = await client.GetAsync(metadataUrl);
-            if (!response.IsSuccessStatusCode)
+            try
             {
-                Log.Error($"Failed to fetch metadata from {metadataUrl}. Status: {response.StatusCode}");
-                throw new Exception($"Failed to fetch file metadata: {response.ReasonPhrase}");
+                using var response = await client.GetAsync(metadataUrl);
+                if (response.IsSuccessStatusCode)
+                {
+                    var metadata = System.Text.Json.JsonSerializer.Deserialize<GitHubFileMetadata>(
+                        await response.Content.ReadAsStringAsync());
+                    if (!string.IsNullOrWhiteSpace(metadata?.DownloadUrl))
+                        return metadata;
+
+                    Log.Warning($"GitHub returned incomplete OBS metadata for {versionLabel}; using raw file URL.");
+                }
+                else
+                {
+                    Log.Warning($"GitHub metadata request for OBS {versionLabel} returned {response.StatusCode}; using raw file URL.");
+                }
+            }
+            catch (HttpRequestException ex)
+            {
+                Log.Warning(ex, $"GitHub metadata request for OBS {versionLabel} failed; trying raw file URL.");
             }
 
-            var metadata = System.Text.Json.JsonSerializer.Deserialize<GitHubFileMetadata>(
-                await response.Content.ReadAsStringAsync());
-            if (metadata?.DownloadUrl == null)
+            return new GitHubFileMetadata
             {
-                Log.Error("Download URL not found in the API response.");
-                throw new Exception("Invalid API response: Missing download URL.");
+                DownloadUrl = BuildRawGitHubFileUrl(metadataUrl),
+                Sha = null,
+                Size = null
+            };
+        }
+
+        private static string BuildRawGitHubFileUrl(string metadataUrl)
+        {
+            if (!Uri.TryCreate(metadataUrl, UriKind.Absolute, out var uri)
+                || !string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("OBS metadata URL is not a valid GitHub contents URL.");
             }
-            return metadata;
+
+            string[] segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length < 5 || segments[0] != "repos" || segments[3] != "contents")
+                throw new InvalidOperationException("OBS metadata URL does not identify a GitHub repository file.");
+
+            string branch = uri.Query.TrimStart('?')
+                .Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Select(part => part.Split('=', 2))
+                .Where(part => part.Length == 2 && Uri.UnescapeDataString(part[0]) == "ref")
+                .Select(part => Uri.UnescapeDataString(part[1].Replace("+", " ")))
+                .FirstOrDefault() ?? "main";
+            string filePath = string.Join("/", segments.Skip(4));
+
+            return $"https://raw.githubusercontent.com/{segments[1]}/{segments[2]}/{Uri.EscapeDataString(branch)}/{filePath}";
+        }
+
+        private static async Task<string> ComputeGitBlobSha1Async(string filePath)
+        {
+            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, true);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+            byte[] prefix = Encoding.ASCII.GetBytes($"blob {stream.Length}\0");
+            hash.AppendData(prefix);
+
+            byte[] buffer = new byte[128 * 1024];
+            int bytesRead;
+            while ((bytesRead = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                hash.AppendData(buffer, 0, bytesRead);
+
+            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        }
+
+        private static bool IsValidZip(string filePath)
+        {
+            try
+            {
+                using var archive = ZipFile.OpenRead(filePath);
+                return archive.Entries.Count > 0;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException)
+            {
+                return false;
+            }
         }
 
         private class GitHubFileMetadata
         {
             [System.Text.Json.Serialization.JsonPropertyName("sha")]
-            public required string Sha { get; set; }
+            public string? Sha { get; set; }
             [System.Text.Json.Serialization.JsonPropertyName("download_url")]
             public required string DownloadUrl { get; set; }
+            [System.Text.Json.Serialization.JsonPropertyName("size")]
+            public long? Size { get; set; }
         }
 
         public static void PlaySound(string resourceName, int delay = 0)

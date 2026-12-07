@@ -461,6 +461,7 @@ namespace Segra.Backend.App
         private static Size? _windowSizeBeforeFullscreen;
         private static Point? _windowLocationBeforeFullscreen;
         private static bool _wasMaximizedBeforeFullscreen;
+        private static bool _wasTopmostBeforeFullscreen;
         private static bool _isFullscreen;
         private static Point? _lastNormalLocation;
         private static Size? _lastNormalSize;
@@ -476,14 +477,31 @@ namespace Segra.Backend.App
                 if (enabled)
                 {
                     _wasMaximizedBeforeFullscreen = Window.WindowState == PhotinoWindowState.Maximized;
+                    _wasTopmostBeforeFullscreen = Window.Topmost;
                     _windowSizeBeforeFullscreen = Window.Size;
                     _windowLocationBeforeFullscreen = Window.Location;
                     _isFullscreen = true;
                     Window.SetFullScreen(true);
+                    if (Window.WindowState == PhotinoWindowState.FullScreen)
+                    {
+                        // Keep fullscreen above the always-on-top Windows taskbar. Restore the
+                        // user's previous topmost preference when leaving fullscreen.
+                        Window.Topmost = true;
+                    }
+                    else
+                    {
+                        _isFullscreen = false;
+                        Log.Warning("The native window did not enter fullscreen mode");
+                    }
                 }
                 else
                 {
                     Window.SetFullScreen(false);
+                    if (Window.WindowState == PhotinoWindowState.FullScreen)
+                    {
+                        Log.Warning("The native window did not leave fullscreen mode");
+                        return;
+                    }
 
                     if (_wasMaximizedBeforeFullscreen)
                     {
@@ -496,6 +514,7 @@ namespace Segra.Backend.App
                         Window.SetLocation(_windowLocationBeforeFullscreen.Value);
                     }
 
+                    Window.Topmost = _wasTopmostBeforeFullscreen;
                     _isFullscreen = false;
                 }
             }
@@ -863,7 +882,8 @@ namespace Segra.Backend.App
                 .SetUseOsDefaultSize(false)
                 .SetIconFile(iconFile)
                 .SetSize(windowSize)
-                .SetResizable(true);
+                .SetResizable(true)
+                .SetChromeless(false);
 
             // Restore the window to the monitor it was last on instead of always centering on the primary display.
             // UseOsDefaultLocation defaults to true, so it must be explicitly disabled or the native window
