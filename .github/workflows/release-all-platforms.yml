@@ -1,0 +1,164 @@
+name: Release Windows and Linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version number (for example, 0.1.0)
+        required: true
+        default: '0.1.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Validate release version
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must be a stable semantic version such as 0.1.0.' }
+          $existingTag = git ls-remote --tags origin "refs/tags/v$env:VERSION"
+          if ($existingTag) { throw "Release tag v$env:VERSION already exists." }
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Install Velopack
+        shell: pwsh
+        run: dotnet tool install --global vpk --version 1.2.161
+
+      - name: Restore and build frontend
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          dotnet restore Segra.csproj -r win-x64
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet restore failed' }
+          Push-Location Frontend
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend npm ci failed' }
+          $env:SEGRA_VERSION = $env:VERSION
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+          Pop-Location
+          New-Item -ItemType Directory -Path ./Resources/wwwroot -Force | Out-Null
+          Copy-Item ./Frontend/dist/* ./Resources/wwwroot -Recurse -Force
+
+      - name: Publish Segra
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: dotnet publish Segra.csproj -c Release -f net10.0-windows10.0.19041.0 --self-contained -r win-x64 -o publish --no-restore -p:Version=$env:VERSION
+
+      - name: Publish hotkey broker
+        shell: pwsh
+        run: dotnet publish HotkeyBroker/Segra.Hotkeys/Segra.Hotkeys.csproj -c Release -f net10.0-windows10.0.19041.0 -r win-x64 -o publish --no-restore
+
+      - name: Package Windows installer and update files
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: vpk pack -u Segra -v $env:VERSION -p ./publish -e Segra.exe -o ./output --packTitle "Segra" --noPortable -i ./Resources/icon.ico -s ./Resources/splash.png --splashProgressColor "#fecb00" --framework webview2,vcredist143-x64
+
+      - name: Upload Windows release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: segra-windows-release
+          path: ./output/*
+          if-no-files-found: error
+          retention-days: 2
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install Flatpak toolchain and OBS media dependencies
+        run: |
+          sudo apt-get -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          sudo apt-get -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install -y flatpak flatpak-builder \
+            ffmpeg libavcodec-extra libx264-164 libjansson4 librist4 libsrt1.5-gnutls \
+            libsrt1.5-openssl libmbedtls14t64 libmbedx509-1t64 libmbedcrypto7t64 libluajit-5.1-2
+          flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo
+
+      - name: Build Flatpak
+        env:
+          SEGRA_VERSION: ${{ inputs.version }}
+        run: ./build-flatpak.sh
+
+      - name: Upload Linux release file
+        uses: actions/upload-artifact@v7
+        with:
+          name: segra-linux-release
+          path: ./output/Segra.flatpak
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Windows files
+        uses: actions/download-artifact@v8
+        with:
+          name: segra-windows-release
+          path: release-files
+
+      - name: Download Linux file
+        uses: actions/download-artifact@v8
+        with:
+          name: segra-linux-release
+          path: release-files
+
+      - name: Publish release and version tag
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ inputs.version }}
+          target_commitish: main
+          name: Segra v${{ inputs.version }}
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## Fixes and improvements
+            - Fixed AMD AMF H.264/H.265 GPU encoding for clip creation.
+            - Added GPU selection for recording and clips, including integrated GPUs.
+            - Removed a duplicate integrated GPU entry from the GPU selection list.
+            - Fixed the updater to check this repository for releases and release notes.
+
+            The Windows installer and update package are unsigned; Windows may show a publisher warning when installing.
+
+            ## Full changes
+            GitHub's automatically generated commit notes follow this summary.
+          files: release-files/*
