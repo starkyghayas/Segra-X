@@ -70,7 +70,7 @@ jobs:
 
       - name: Publish hotkey broker
         shell: pwsh
-        run: dotnet publish HotkeyBroker/Segra.Hotkeys/Segra.Hotkeys.csproj -c Release -f net10.0-windows10.0.19041.0 -r win-x64 -o publish --no-restore
+        run: dotnet publish HotkeyBroker/Segra.Hotkeys/Segra.Hotkeys.csproj -c Release -f net10.0-windows10.0.19041.0 -r win-x64 -o publish
 
       - name: Package Windows installer and update files
         shell: pwsh
