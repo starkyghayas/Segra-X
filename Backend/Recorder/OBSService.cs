@@ -55,8 +55,13 @@ namespace Segra.Backend.Recorder
 
         private static RecordingOutput? _output;
         private static ReplayBuffer? _bufferOutput;
-        private static readonly List<StreamingOutput> _liveStreamOutputs = [];
+        private sealed record LiveStreamOutput(string Name, StreamingOutput Output);
+        public sealed record LiveStreamDestinationStatus(string Name, bool Active, bool Reconnecting, int CongestionPercent, int DroppedFrames, int ConnectTimeMs);
+        public sealed record LiveStreamStatus(int Running, int Total, string Health, IReadOnlyList<LiveStreamDestinationStatus> Destinations);
+
+        private static readonly List<LiveStreamOutput> _liveStreamOutputs = [];
         private static readonly object _liveStreamLock = new();
+        private static string _liveStreamQualityPreset = "Recommended";
         // Set when the session output can start a new file mid-recording (see SplitRecordingFile)
         private static volatile bool _canSplitRecording;
         private static SignalConnection? _fileChangedConnection;
@@ -74,6 +79,29 @@ namespace Segra.Backend.Recorder
 
         public static bool IsAlwaysOnBufferActive => _alwaysOnBuffer != null;
         public static bool IsLiveStreaming { get { lock (_liveStreamLock) return _liveStreamOutputs.Count > 0; } }
+
+        public static LiveStreamStatus GetLiveStreamStatus()
+        {
+            lock (_liveStreamLock)
+            {
+                var destinations = _liveStreamOutputs.Select(stream => new LiveStreamDestinationStatus(
+                    stream.Name,
+                    stream.Output.IsActive,
+                    stream.Output.IsReconnecting,
+                    Math.Clamp((int)Math.Round(stream.Output.Congestion * 100), 0, 100),
+                    stream.Output.FramesDropped,
+                    stream.Output.ConnectTimeMs)).ToArray();
+
+                int running = destinations.Count(destination => destination.Active && !destination.Reconnecting);
+                string health = destinations.Length == 0
+                    ? "Idle"
+                    : destinations.All(destination => destination.Active && !destination.Reconnecting && destination.CongestionPercent < 10)
+                        ? "Healthy"
+                        : running == 0 ? "Connecting" : "Degraded";
+
+                return new LiveStreamStatus(running, destinations.Length, health, destinations);
+            }
+        }
 
         /// <summary>Starts one OBS RTMP output for each configured destination.</summary>
         public static bool StartLiveStreams(IEnumerable<(string Name, string Server, string Key)> destinations, out string error)
@@ -102,7 +130,7 @@ namespace Segra.Backend.Recorder
                     return false;
                 }
 
-                var started = new List<StreamingOutput>();
+                var started = new List<LiveStreamOutput>();
                 try
                 {
                     foreach (var target in targets)
@@ -122,6 +150,8 @@ namespace Segra.Backend.Recorder
                                 <= 1440 => 9000,
                                 _ => 15000
                             };
+                            if (_liveStreamQualityPreset == "High quality")
+                                bitrate = (int)Math.Round(bitrate * 1.2);
                             if (target.Name.Equals("Twitch", StringComparison.OrdinalIgnoreCase))
                                 bitrate = Math.Min(bitrate, 6000);
                             // Prefer hardware encoding when NVIDIA is available to keep CPU use low.
@@ -142,7 +172,7 @@ namespace Segra.Backend.Recorder
                                     await ShowModal("Live stream ended", $"The {target.Name} output stopped. Segra has ended the live session.", "warning");
                                 });
                             };
-                            started.Add(output);
+                            started.Add(new LiveStreamOutput(target.Name, output));
                         }
                         catch
                         {
@@ -157,10 +187,10 @@ namespace Segra.Backend.Recorder
                 catch (Exception ex)
                 {
                     _isStoppingOrStopped = true;
-                    foreach (var output in started)
+                    foreach (var stream in started)
                     {
-                        try { output.Stop(); } catch { }
-                        output.Dispose();
+                        try { stream.Output.Stop(); } catch { }
+                        stream.Output.Dispose();
                     }
                     Log.Warning("Could not start live stream: {Reason}", ex.Message);
                     error = ex.Message;
@@ -173,17 +203,18 @@ namespace Segra.Backend.Recorder
         {
             lock (_liveStreamLock)
             {
-                foreach (var output in _liveStreamOutputs)
+                foreach (var stream in _liveStreamOutputs)
                 {
-                    try { if (output.IsActive) output.Stop(); }
+                    try { if (stream.Output.IsActive) stream.Output.Stop(); }
                     catch (Exception ex) { Log.Warning("Error stopping live stream output: {Reason}", ex.Message); }
-                    finally { output.Dispose(); }
+                    finally { stream.Output.Dispose(); }
                 }
                 _liveStreamOutputs.Clear();
+                _liveStreamQualityPreset = "Recommended";
             }
         }
 
-        public static bool StartLiveStreamSession(IEnumerable<(string Name, string Server, string Key)> destinations, bool recordLocally, out string error)
+        public static bool StartLiveStreamSession(IEnumerable<(string Name, string Server, string Key)> destinations, bool recordLocally, string captureSource, string qualityPreset, out string error)
         {
             error = string.Empty;
             var targets = destinations.ToList();
@@ -203,16 +234,41 @@ namespace Segra.Backend.Recorder
                 return false;
             }
 
+            bool startManually = string.Equals(captureSource, "Desktop", StringComparison.OrdinalIgnoreCase);
+            string gameName = "Live Stream";
+            string exePath = "Unknown";
+            int? processId = null;
+            if (!startManually)
+            {
+                if (!string.Equals(captureSource, "Game", StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "Choose Desktop or Game as the capture source.";
+                    return false;
+                }
+                if (!GameDetectionService.TryGetForegroundGame(out int pid, out exePath, out gameName))
+                {
+                    error = "Focus a recognized game window before starting a game capture, or choose Desktop.";
+                    return false;
+                }
+                processId = pid;
+            }
+
             CancellationToken cancel = Volatile.Read(ref _userStop).Token;
             _recorderLock.Wait();
             try
             {
                 StopAlwaysOnBufferCore();
-                bool started = recordLocally
-                    ? StartRecordingCore("Live Stream", "Unknown", startManually: true, pid: null, cancel, liveDestinations: targets)
-                    : StartRecordingCore("Live Stream", "Unknown", startManually: true, pid: null, cancel, liveStreamOnly: true, liveDestinations: targets);
+                _liveStreamQualityPreset = qualityPreset == "High quality" ? "High quality" : "Recommended";
+                bool started = StartRecordingCore(gameName, exePath, startManually, processId, cancel, liveStreamOnly: !recordLocally, liveDestinations: targets);
                 if (!started && string.IsNullOrEmpty(error))
                     error = "OBS could not start the live session. Check that the selected capture device and encoder are available.";
+                if (started)
+                {
+#if WINDOWS
+                    OBSWindow.ShowLiveStreamStarted(targets.Count);
+#endif
+                    _ = MessageService.SendFrontendMessage("LiveStreamStatus", GetLiveStreamStatus());
+                }
                 return started;
             }
             catch (Exception ex)
@@ -227,7 +283,10 @@ namespace Segra.Backend.Recorder
             {
                 _recorderLock.Release();
                 if (AppState.Instance.Recording == null && !IsLiveStreaming)
+                {
+                    _liveStreamQualityPreset = "Recommended";
                     SyncAlwaysOnBuffer();
+                }
             }
         }
 
@@ -2711,6 +2770,7 @@ namespace Segra.Backend.Recorder
                     {
                         StopLiveStreams();
                         _ = MessageService.SendFrontendMessage("LiveStreamState", new { active = false, error = "" });
+                        _ = MessageService.SendFrontendMessage("LiveStreamStatus", GetLiveStreamStatus());
                         if (_bufferOutput != null)
                         {
                             // Let an in-flight replay save finish before stopping the buffer.

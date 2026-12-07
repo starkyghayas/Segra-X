@@ -539,24 +539,38 @@ namespace Segra.Backend.Games
         // Starts a game recording for the focused window if it is a game, so a manual start gets the game's integrations.
         public static bool TryStartForegroundGameRecording()
         {
+            if (!TryGetForegroundGame(out int pid, out string exePath, out string gameName))
+                return false;
+
+            Log.Information($"[ManualStart] Focused window is a game: PID {pid}, Path: {exePath}");
+            StartGameRecording(pid, exePath);
+            return true;
+        }
+
+        public static bool TryGetForegroundGame(out int pid, out string exePath, out string gameName)
+        {
+            pid = 0;
+            exePath = string.Empty;
+            gameName = string.Empty;
 #if WINDOWS
             try
             {
-                _ = GetWindowThreadProcessId(GetForegroundWindow(), out uint pid);
-                if (pid == 0 || pid == Environment.ProcessId) return false;
+                _ = GetWindowThreadProcessId(GetForegroundWindow(), out uint foregroundPid);
+                if (foregroundPid == 0 || foregroundPid == Environment.ProcessId) return false;
 
-                string exePath = ResolveProcessPath((int)pid);
-                if (string.IsNullOrEmpty(exePath) || IsIrrelevantProcessPath(exePath)) return false;
+                string resolvedPath = ResolveProcessPath((int)foregroundPid);
+                if (string.IsNullOrEmpty(resolvedPath) || IsIrrelevantProcessPath(resolvedPath)) return false;
 
-                if (GameSettingsService.FindForExePath(exePath) == null && !IsDetectedGame(exePath)) return false;
+                if (GameSettingsService.FindForExePath(resolvedPath) == null && !IsDetectedGame(resolvedPath)) return false;
 
-                Log.Information($"[ManualStart] Focused window is a game: PID {pid}, Path: {exePath}");
-                StartGameRecording((int)pid, exePath);
+                pid = (int)foregroundPid;
+                exePath = resolvedPath;
+                gameName = ExtractGameName(resolvedPath);
                 return true;
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "[ManualStart] Could not check the focused window");
+                Log.Error(ex, "Could not identify the focused game window");
             }
 #endif
             return false;

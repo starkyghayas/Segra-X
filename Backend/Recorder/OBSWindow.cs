@@ -36,6 +36,25 @@ namespace Segra.Backend.Recorder
             }
         }
 
+        public static void ShowLiveStreamStarted(int destinationCount)
+        {
+            var window = Volatile.Read(ref _instance);
+            if (window == null || window.IsDisposed || !window.IsHandleCreated)
+                return;
+
+            try
+            {
+                if (window.InvokeRequired)
+                    window.BeginInvoke(new Action(() => RecordingToastWindow.ShowLiveStreamStarted(destinationCount)));
+                else
+                    RecordingToastWindow.ShowLiveStreamStarted(destinationCount);
+            }
+            catch (InvalidOperationException)
+            {
+                // The OBS message pump can be shutting down while a stream starts.
+            }
+        }
+
         public static void HideRecordingNotification()
         {
             var window = Volatile.Read(ref _instance);

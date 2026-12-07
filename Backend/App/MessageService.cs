@@ -314,12 +314,18 @@ namespace Segra.Backend.App
                                         Key: x.TryGetProperty("key", out var key) ? key.GetString() ?? "" : ""))
                                     .ToList();
                                 bool recordLocally = liveStreamParams.TryGetProperty("recordLocally", out var recordElement) && recordElement.ValueKind == JsonValueKind.True;
-                                bool started = OBSService.StartLiveStreamSession(destinations, recordLocally, out string error);
+                                string captureSource = liveStreamParams.TryGetProperty("captureSource", out var captureElement) ? captureElement.GetString() ?? "Desktop" : "Desktop";
+                                string qualityPreset = liveStreamParams.TryGetProperty("qualityPreset", out var qualityElement) ? qualityElement.GetString() ?? "Recommended" : "Recommended";
+                                bool started = OBSService.StartLiveStreamSession(destinations, recordLocally, captureSource, qualityPreset, out string error);
                                 await SendFrontendMessage("LiveStreamState", new { active = started, error });
+                                await SendFrontendMessage("LiveStreamStatus", OBSService.GetLiveStreamStatus());
                             }
                             break;
                         case "StopLiveStreams":
                             _ = Task.Run(() => OBSService.StopRecording(userRequested: true));
+                            break;
+                        case "GetLiveStreamStatus":
+                            await SendFrontendMessage("LiveStreamStatus", OBSService.GetLiveStreamStatus());
                             break;
                         case "RefreshWebcams":
                             _ = Task.Run(AppState.Instance.UpdateWebcams);
@@ -340,6 +346,7 @@ namespace Segra.Backend.App
                             await SendSettingsToFrontend("New connection");
                             await SendStateToFrontend("New connection");
                             await SendFrontendMessage("LiveStreamState", new { active = OBSService.IsLiveStreaming, error = "" });
+                            await SendFrontendMessage("LiveStreamStatus", OBSService.GetLiveStreamStatus());
 
                             // Empty until games.json has loaded, which sends the list itself
                             if (GameUtils.GetGameList().Count > 0)

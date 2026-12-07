@@ -65,6 +65,22 @@ namespace Segra.Backend.Recorder
 
         public static void Show(string gameName, int? processId)
         {
+            bool manual = string.IsNullOrWhiteSpace(gameName)
+                || string.Equals(gameName, "Manual Recording", StringComparison.OrdinalIgnoreCase);
+            ShowNotification(
+                manual ? "Manual recording started" : "Game recording started",
+                manual ? "Your recording is now active" : gameName.Trim(),
+                processId);
+        }
+
+        public static void ShowLiveStreamStarted(int destinationCount)
+        {
+            string destinations = destinationCount == 1 ? "1 platform is live" : $"{destinationCount} platforms are live";
+            ShowNotification("Live stream started", destinations, null);
+        }
+
+        private static void ShowNotification(string title, string detail, int? processId)
+        {
             _current ??= new RecordingToastWindow();
             var toast = _current;
             if (toast.IsDisposed)
@@ -77,10 +93,8 @@ namespace Segra.Backend.Recorder
             if (!toast._captureExcluded)
                 return;
 
-            bool manual = string.IsNullOrWhiteSpace(gameName)
-                || string.Equals(gameName, "Manual Recording", StringComparison.OrdinalIgnoreCase);
-            toast._title = manual ? "Manual recording started" : "Game recording started";
-            toast._detail = manual ? "Your recording is now active" : gameName.Trim();
+            toast._title = title;
+            toast._detail = detail;
             toast.PositionForProcess(processId);
             toast.Invalidate();
             if (!toast.Visible)
