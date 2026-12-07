@@ -6,7 +6,6 @@ import { useClipping } from '../Context/ClippingContext';
 import { useSettings } from '../Context/SettingsContext';
 import ContentCard from '../Components/ContentCard';
 import LiveSessionCard from '../Components/LiveSessionCard';
-import LiveStreamPanel from '../Components/LiveStreamPanel';
 
 export default function Sessions() {
   const { isFinishingRecording, recording } = useAppState();
@@ -43,17 +42,14 @@ export default function Sessions() {
   );
 
   return (
-    <>
-      <LiveStreamPanel />
-      <ContentPage
-        contentType="Session"
-        sectionId="sessions"
-        title="Full Sessions"
-        Icon={Play}
-        progressItems={showProgress ? { recording: true } : {}}
-        isProgressVisible={showProgress}
-        progressCardElement={progressCardElement}
-      />
-    </>
+    <ContentPage
+      contentType="Session"
+      sectionId="sessions"
+      title="Full Sessions"
+      Icon={Play}
+      progressItems={showProgress ? { recording: true } : {}}
+      isProgressVisible={showProgress}
+      progressCardElement={progressCardElement}
+    />
   );
 }

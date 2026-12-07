@@ -25,12 +25,13 @@ import {
   Crown,
   Monitor,
   Play,
+  Radio,
   LucideIcon,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useRef, useEffect, useLayoutEffect, useState, useMemo } from 'react';
 import Button from './Components/Button';
-import { MenuItemId, DEFAULT_MENU_ITEMS, menuItemHasContent } from './Models/types';
+import { MenuItemId, menuItemHasContent, normalizeMenuItems } from './Models/types';
 
 interface MenuProps {
   selectedMenu: string;
@@ -39,6 +40,7 @@ interface MenuProps {
 
 const MENU_ICONS: Record<MenuItemId, LucideIcon> = {
   'Full Sessions': Play,
+  'Live Streaming': Radio,
   'Replay Buffer': History,
   Clips: Clapperboard,
   Highlights: Crown,
@@ -63,8 +65,7 @@ export default function Menu({ selectedMenu, onSelectMenu }: MenuProps) {
   const [indicatorAnimated, setIndicatorAnimated] = useState(false);
 
   const visibleMenuItems = useMemo(() => {
-    const items =
-      settings.menuItems && settings.menuItems.length > 0 ? settings.menuItems : DEFAULT_MENU_ITEMS;
+    const items = normalizeMenuItems(settings.menuItems);
     // Force-show items that contain content so the user always has a way to reach their files.
     return items.filter(
       (item) =>

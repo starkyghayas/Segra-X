@@ -4,6 +4,7 @@ import Menu from './menu';
 import Sessions from './Pages/sessions';
 import Clips from './Pages/clips';
 import ReplayBuffer from './Pages/replay-buffer';
+import LiveStreaming from './Pages/live-streaming';
 import Highlights from './Pages/highlights';
 import { SettingsProvider } from './Context/SettingsContext';
 import { AppStateProvider } from './Context/AppStateContext';
@@ -13,7 +14,7 @@ import { useSelectedMenu } from './Context/SelectedMenuContext';
 import { themeChange } from 'theme-change';
 import { useSettings } from './Context/SettingsContext';
 import { useAppState } from './Context/AppStateContext';
-import { DEFAULT_MENU_ITEMS, MenuItemId, menuItemHasContent } from './Models/types';
+import { MenuItemId, menuItemHasContent, normalizeMenuItems } from './Models/types';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { DndProvider } from 'react-dnd';
 import { SegmentsProvider } from './Context/SegmentsContext';
@@ -68,8 +69,7 @@ function App() {
   // If the current menu becomes hidden (and has no content keeping it visible),
   // fall back to the default (or first reachable item).
   useEffect(() => {
-    const items =
-      settings.menuItems && settings.menuItems.length > 0 ? settings.menuItems : DEFAULT_MENU_ITEMS;
+    const items = normalizeMenuItems(settings.menuItems);
 
     const isReachable = (id: MenuItemId) =>
       id === 'Settings' ||
@@ -110,6 +110,8 @@ function App() {
     switch (selectedMenu) {
       case 'Full Sessions':
         return <Sessions />;
+      case 'Live Streaming':
+        return <LiveStreaming />;
       case 'Replay Buffer':
         return <ReplayBuffer />;
       case 'Clips':

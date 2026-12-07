@@ -314,7 +314,8 @@ export type ClipPreset =
 export type VideoQualityPreset = 'low' | 'standard' | 'high' | 'custom';
 export type ClipQualityPreset = 'low' | 'standard' | 'high' | 'custom';
 
-export type MenuItemId = 'Full Sessions' | 'Replay Buffer' | 'Clips' | 'Highlights' | 'Settings';
+export type MenuItemId =
+  'Full Sessions' | 'Live Streaming' | 'Replay Buffer' | 'Clips' | 'Highlights' | 'Settings';
 
 export interface MenuItemPreference {
   id: MenuItemId;
@@ -323,6 +324,7 @@ export interface MenuItemPreference {
 
 export const DEFAULT_MENU_ITEMS: MenuItemPreference[] = [
   { id: 'Full Sessions', visible: true },
+  { id: 'Live Streaming', visible: true },
   { id: 'Replay Buffer', visible: true },
   { id: 'Clips', visible: true },
   { id: 'Highlights', visible: true },
@@ -331,10 +333,23 @@ export const DEFAULT_MENU_ITEMS: MenuItemPreference[] = [
 
 const MENU_ITEM_CONTENT_TYPES: Record<MenuItemId, ContentType[]> = {
   'Full Sessions': ['Session'],
+  'Live Streaming': [],
   'Replay Buffer': ['Buffer'],
   Clips: ['Clip'],
   Highlights: ['Highlight'],
   Settings: [],
+};
+
+export const normalizeMenuItems = (items?: MenuItemPreference[]): MenuItemPreference[] => {
+  const source = items && items.length > 0 ? items : DEFAULT_MENU_ITEMS;
+  const next = source.filter((item) => item.id !== 'Live Streaming');
+  const liveStreaming = source.find((item) => item.id === 'Live Streaming') ?? {
+    id: 'Live Streaming' as const,
+    visible: true,
+  };
+  const sessionsIndex = next.findIndex((item) => item.id === 'Full Sessions');
+  next.splice(sessionsIndex < 0 ? 0 : sessionsIndex + 1, 0, liveStreaming);
+  return next;
 };
 
 export const menuItemHasContent = (id: MenuItemId, content: Content[]): boolean => {

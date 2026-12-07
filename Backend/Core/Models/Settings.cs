@@ -13,6 +13,7 @@ namespace Segra.Backend.Core.Models
         public static readonly List<string> KnownMenuItemIds = new List<string>
         {
             "Full Sessions",
+            "Live Streaming",
             "Replay Buffer",
             "Clips",
             "Highlights",

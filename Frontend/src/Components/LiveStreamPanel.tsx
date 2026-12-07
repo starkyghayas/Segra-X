@@ -58,7 +58,7 @@ export default function LiveStreamPanel() {
   return (
     <section
       className="mx-6 mt-6 mb-4 rounded-xl border border-base-300 bg-base-200 p-5 shadow-sm"
-      aria-label="Live stream session"
+      aria-label="Live Streaming"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -68,9 +68,9 @@ export default function LiveStreamPanel() {
             <Radio size={20} />
           </span>
           <div>
-            <h2 className="text-lg font-semibold text-base-content">Live stream session</h2>
+            <h2 className="text-lg font-semibold text-base-content">Live Streaming</h2>
             <p className="text-sm text-base-content/65">
-              Ek session se multiple RTMP platforms par stream karein.
+              Stream to multiple platforms from one session.
             </p>
           </div>
         </div>
@@ -155,7 +155,7 @@ export default function LiveStreamPanel() {
               ])
             }
           >
-            <Plus size={16} /> Platform add karein
+            <Plus size={16} /> Add platform
           </button>
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <input
@@ -165,7 +165,7 @@ export default function LiveStreamPanel() {
               disabled={active || busy}
               onChange={(event) => setRecordLocally(event.target.checked)}
             />
-            Stream ke saath recording bhi karein
+            Record locally while streaming
           </label>
         </div>
         {active ? (
@@ -177,7 +177,7 @@ export default function LiveStreamPanel() {
               sendMessageToBackend('StopLiveStreams');
             }}
           >
-            <Square size={15} /> Live stream band karein
+            <Square size={15} /> Stop live session
           </button>
         ) : (
           <button
@@ -186,13 +186,13 @@ export default function LiveStreamPanel() {
             onClick={start}
           >
             {busy ? <span className="loading loading-spinner loading-xs" /> : <Radio size={16} />}
-            Live session shuru karein
+            Start live session
           </button>
         )}
       </div>
       <p className="mt-3 text-xs text-base-content/55">
-        Custom RTMP se un platforms par bhi connect karein jo RTMP/RTMPS ingest dete hain. Har
-        destination apna encoder chalata hai.
+        Custom RTMP works with platforms that provide an RTMP or RTMPS ingest server. Each
+        destination uses a separate encoder.
       </p>
       {error && (
         <p role="alert" className="mt-3 rounded-md bg-error/10 px-3 py-2 text-sm text-error">
