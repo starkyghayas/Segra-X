@@ -466,6 +466,39 @@ namespace Segra.Backend.Recorder
             _ = Task.Run(() => PlatformServices.Sound.Play(Properties.Resources.bookmark, Settings.Instance.SoundEffectsVolume));
         }
 
+        /// <summary>
+        /// Adds a bookmark for an automatically detected highlight to the active recording or replay buffer.
+        /// </summary>
+        public static bool AddAutomaticHighlightBookmark(DateTime? eventTime = null)
+        {
+            var recording = AppState.Instance.Recording ?? _alwaysOnBuffer;
+            if (recording == null)
+                return false;
+
+            var time = (eventTime ?? DateTime.Now) - recording.StartTime - TimeSpan.FromMilliseconds(500);
+            if (time < TimeSpan.Zero)
+                return false;
+
+            recording.AddBookmark(new Bookmark
+            {
+                Type = BookmarkType.Highlight,
+                Time = time
+            });
+            return true;
+        }
+
+        /// <summary>
+        /// Saves the active replay buffer for an automatic highlight without playing a sound.
+        /// </summary>
+        public static async Task<bool> SaveAutomaticReplayBuffer()
+        {
+            if (!CanSaveReplay)
+                return false;
+
+            _ = SendFrontendMessage("ReplayBufferSaveStarted", new { });
+            return await SaveReplayBuffer();
+        }
+
         public static async Task<bool> SaveReplayBuffer()
         {
             // One save at a time: OBS defers a save requested while a previous one is still

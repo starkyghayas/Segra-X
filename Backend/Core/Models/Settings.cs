@@ -113,6 +113,7 @@ namespace Segra.Backend.Core.Models
         private string _clipQualityPreset = "standard";
         private bool _confirmBeforeDeleting = false;
         private bool _removeOriginalAfterCompression = false;
+        private string _compressionMode = "lossless";
         private bool _discardSessionsWithoutBookmarks = false;
         private GameIntegrations _gameIntegrations = new GameIntegrations();
 
@@ -1043,6 +1044,15 @@ namespace Segra.Backend.Core.Models
             }
         }
 
+        [JsonPropertyName("compressionMode")]
+        public string CompressionMode
+        {
+            get => _compressionMode;
+            set => _compressionMode = string.Equals(value, "lossless", StringComparison.OrdinalIgnoreCase)
+                ? "lossless"
+                : "highEfficiency";
+        }
+
         [JsonPropertyName("discardSessionsWithoutBookmarks")]
         public bool DiscardSessionsWithoutBookmarks
         {
@@ -1865,5 +1875,8 @@ namespace Segra.Backend.Core.Models
 
         [JsonPropertyName("modernWarfare4")]
         public GameIntegrationSettings ModernWarfare4 { get; set; } = new GameIntegrationSettings(true);
+
+        [JsonPropertyName("tekken8")]
+        public GameIntegrationSettings Tekken8 { get; set; } = new GameIntegrationSettings(true);
     }
 }

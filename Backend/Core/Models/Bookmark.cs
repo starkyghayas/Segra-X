@@ -19,6 +19,7 @@ namespace Segra.Backend.Core.Models
         Manual,
         [IncludeInHighlight] Kill,
         [IncludeInHighlight] Goal,
+        [IncludeInHighlight] Highlight,
         Assist,
         Death
     }

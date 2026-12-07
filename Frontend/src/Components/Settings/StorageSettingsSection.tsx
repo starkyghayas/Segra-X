@@ -376,6 +376,23 @@ export default function StorageSettingsSection({
             </div>
           </div>
         </label>
+        <div className="form-control col-span-2 p-3 bg-base-200 rounded-lg border border-base-400">
+          <label className="label px-0 pt-0">
+            <span className="label-text font-semibold text-base-content">Compression Mode</span>
+          </label>
+          <select
+            name="compressionMode"
+            value={settings.compressionMode}
+            onChange={(e) => updateSettings({ compressionMode: e.target.value as SettingsType['compressionMode'] })}
+            className="select select-bordered w-full bg-base-300"
+          >
+            <option value="highEfficiency">High Efficiency — 10 Mbps target</option>
+            <option value="lossless">True Lossless — FFV1</option>
+          </select>
+          <p className="text-sm opacity-70 mt-2">
+            High Efficiency automatically tries available NVIDIA, AMD, Intel, Linux VAAPI, and platform hardware encoders, then falls back to CPU. 10-bit AV1/HEVC is used where the GPU, driver, and FFmpeg build support it; the 10 Mbps video target is lossy. True Lossless preserves decoded pixels and audio but may create larger files. “Copy as X MB” remains size-capped and lossy.
+          </p>
+        </div>
       </div>
 
       {/* Migrate content stored outside the recording path */}

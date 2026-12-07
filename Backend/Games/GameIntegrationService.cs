@@ -21,6 +21,7 @@ using Segra.Backend.Games.Fortnite;
 using Segra.Backend.Games.TheFinals;
 using Segra.Backend.Games.ModernWarfare4;
 using Segra.Backend.Games.SteamTimeline;
+using Segra.Backend.Games.Tekken8;
 #endif
 
 namespace Segra.Backend.Games
@@ -49,6 +50,7 @@ namespace Segra.Backend.Games
         private const int FORTNITE_IGDB_ID = 1905;
         private const int THE_FINALS_IGDB_ID = 214417;
         private const int MODERN_WARFARE_4_IGDB_ID = 403310;
+        private const int TEKKEN_8_IGDB_ID = 217590;
 
         private static Integration? _gameIntegration;
         private static readonly SemaphoreSlim _lock = new(1, 1);
@@ -74,6 +76,8 @@ namespace Segra.Backend.Games
                 else if ((igdbId == CS2_IGDB_ID || gameName?.Equals("Counter-Strike 2", StringComparison.OrdinalIgnoreCase) == true) && integrations.CounterStrike2.Enabled)
                     _gameIntegration = new CounterStrike2Integration();
 #if WINDOWS
+                else if ((igdbId == TEKKEN_8_IGDB_ID || gameName?.Contains("Tekken 8", StringComparison.OrdinalIgnoreCase) == true) && integrations.Tekken8.Enabled)
+                    _gameIntegration = new Tekken8Integration();
                 else if ((igdbId == ROCKET_LEAGUE_IGDB_ID || gameName?.Equals("Rocket League", StringComparison.OrdinalIgnoreCase) == true) && integrations.RocketLeague.Enabled)
                     _gameIntegration = new RocketLeagueIntegration();
 #endif

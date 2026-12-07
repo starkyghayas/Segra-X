@@ -2006,6 +2006,7 @@ export default function VideoComponent({ video }: { video: Content }) {
     const order = [
       BookmarkType.Kill,
       BookmarkType.Goal,
+      BookmarkType.Highlight,
       BookmarkType.Assist,
       BookmarkType.Death,
       BookmarkType.Manual,

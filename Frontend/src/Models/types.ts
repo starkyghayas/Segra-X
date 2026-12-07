@@ -123,12 +123,13 @@ export enum BookmarkType {
   Manual = 'Manual',
   Kill = 'Kill',
   Goal = 'Goal',
+  Highlight = 'Highlight',
   Assist = 'Assist',
   Death = 'Death',
 }
 
 export const includeInHighlight = (type: BookmarkType): boolean =>
-  type === BookmarkType.Kill || type === BookmarkType.Goal;
+  type === BookmarkType.Kill || type === BookmarkType.Goal || type === BookmarkType.Highlight;
 
 export enum BookmarkSubtype {
   Headshot = 'Headshot',
@@ -288,6 +289,7 @@ export interface GameIntegrations {
   fortnite: GameIntegrationSettings;
   theFinals: GameIntegrationSettings;
   modernWarfare4: GameIntegrationSettings;
+  tekken8: GameIntegrationSettings;
 }
 
 export type ClipEncoder = 'gpu' | 'cpu';
@@ -455,6 +457,7 @@ export interface Settings {
   clipQualityPreset: ClipQualityPreset;
   confirmBeforeDeleting: boolean;
   removeOriginalAfterCompression: boolean;
+  compressionMode: 'highEfficiency' | 'lossless';
   discardSessionsWithoutBookmarks: boolean;
   splitSessionsIntoMatches: boolean;
   menuItems: MenuItemPreference[];
@@ -566,6 +569,7 @@ export const initialSettings: Settings = {
   clipQualityPreset: 'standard',
   confirmBeforeDeleting: false,
   removeOriginalAfterCompression: false,
+  compressionMode: 'lossless',
   discardSessionsWithoutBookmarks: false,
   splitSessionsIntoMatches: false,
   menuItems: DEFAULT_MENU_ITEMS,
@@ -598,6 +602,7 @@ export const initialSettings: Settings = {
     fortnite: { enabled: true },
     theFinals: { enabled: true },
     modernWarfare4: { enabled: true },
+    tekken8: { enabled: true },
   },
 };
 

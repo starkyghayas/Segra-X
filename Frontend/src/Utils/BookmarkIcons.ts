@@ -1,6 +1,6 @@
 import { createElement, forwardRef } from 'react';
 import type { LucideIcon, LucideIconNode, LucideProps } from 'lucide-react';
-import { Icon, Bookmark, HeartHandshake, Skull, Swords } from 'lucide-react';
+import { Icon, Bookmark, HeartHandshake, Skull, Swords, Sparkles } from 'lucide-react';
 import { crosshair2Dot } from '@lucide/lab';
 import { BookmarkType } from '../Models/types';
 
@@ -33,6 +33,7 @@ const DEFAULT_ICON_MAPPING: Record<BookmarkType, LucideIcon> = {
   Manual: Bookmark,
   Kill: Crosshair2Dot,
   Goal: SoccerBall,
+  Highlight: Sparkles,
   Assist: HeartHandshake,
   Death: Skull,
 };

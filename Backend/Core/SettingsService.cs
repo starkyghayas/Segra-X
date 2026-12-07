@@ -540,6 +540,13 @@ namespace Segra.Backend.Core
                 hasChanges = true;
             }
 
+            if (settings.CompressionMode != updatedSettings.CompressionMode)
+            {
+                Log.Information($"CompressionMode changed from '{settings.CompressionMode}' to '{updatedSettings.CompressionMode}'");
+                settings.CompressionMode = updatedSettings.CompressionMode;
+                hasChanges = true;
+            }
+
             if (settings.DiscardSessionsWithoutBookmarks != updatedSettings.DiscardSessionsWithoutBookmarks)
             {
                 Log.Information($"DiscardSessionsWithoutBookmarks changed from '{settings.DiscardSessionsWithoutBookmarks}' to '{updatedSettings.DiscardSessionsWithoutBookmarks}'");
@@ -671,6 +678,12 @@ namespace Segra.Backend.Core
                 {
                     Log.Information($"GameIntegrations.ModernWarfare4.Enabled changed from '{current.ModernWarfare4.Enabled}' to '{updated.ModernWarfare4.Enabled}'");
                     current.ModernWarfare4.Enabled = updated.ModernWarfare4.Enabled;
+                    hasChanges = true;
+                }
+                if (current.Tekken8.Enabled != updated.Tekken8.Enabled)
+                {
+                    Log.Information($"GameIntegrations.Tekken8.Enabled changed from '{current.Tekken8.Enabled}' to '{updated.Tekken8.Enabled}'");
+                    current.Tekken8.Enabled = updated.Tekken8.Enabled;
                     hasChanges = true;
                 }
             }

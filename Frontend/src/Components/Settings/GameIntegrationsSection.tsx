@@ -78,6 +78,14 @@ const GAME_INTEGRATIONS: GameIntegration[] = [
     backgroundImage: 'https://segra.tv/api/games/cover/coc4mu',
   },
   {
+    id: 'tekken-8',
+    name: 'TEKKEN 8',
+    settingsKey: 'tekken8',
+    backgroundImage: '',
+    betaNote:
+      'Auto-highlights 8+ hit combos, counter/punish moments, K.O. and Perfect finishes from the English HUD. Replay clips use the configured buffer duration (30 seconds by default).',
+  },
+  {
     id: 'gta',
     name: 'Grand Theft Auto',
     settingsKey: 'gta',
@@ -174,7 +182,7 @@ function GameIntegrationCard({
       className={`relative block bg-base-200 px-4 py-3 rounded-lg border cursor-pointer transition-colors ${enabled ? 'border-primary' : 'border-base-400'}`}
     >
       {/* Background image */}
-      {showBackground && (
+      {showBackground && integration.backgroundImage && (
         <div
           className="absolute inset-0 rounded-[inherit] bg-cover bg-center pointer-events-none"
           style={{
