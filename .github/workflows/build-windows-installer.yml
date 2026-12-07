@@ -1,0 +1,64 @@
+name: Build Windows Installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Install Velopack
+        shell: pwsh
+        run: dotnet tool install --global vpk --version 1.2.161
+
+      - name: Restore and build frontend
+        shell: pwsh
+        run: |
+          dotnet restore Segra.csproj -r win-x64
+          if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed" }
+
+          Push-Location Frontend
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "Frontend npm ci failed" }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw "Frontend build failed" }
+          Pop-Location
+
+          New-Item -ItemType Directory -Path ./Resources/wwwroot -Force | Out-Null
+          Copy-Item ./Frontend/dist/* ./Resources/wwwroot -Recurse -Force
+
+      - name: Publish Segra
+        shell: pwsh
+        run: dotnet publish Segra.csproj -c Release -f net10.0-windows10.0.19041.0 --self-contained -r win-x64 -o publish --no-restore
+
+      - name: Publish hotkey broker
+        shell: pwsh
+        run: dotnet publish HotkeyBroker/Segra.Hotkeys/Segra.Hotkeys.csproj -c Release -f net10.0-windows10.0.19041.0 --self-contained -r win-x64 -o publish
+
+      - name: Package installer
+        shell: pwsh
+        run: vpk pack -u Segra -v 0.0.0-test.${{ github.run_number }} -p ./publish -e Segra.exe -o ./output --packTitle "Segra Test Build" --noPortable -i ./Resources/icon.ico -s ./Resources/splash.png --splashProgressColor "#fecb00" --framework webview2,vcredist143-x64
+
+      - name: Upload Windows setup installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: Segra-Windows-Setup
+          path: ./output/*Setup.exe
+          if-no-files-found: error
+          retention-days: 14
