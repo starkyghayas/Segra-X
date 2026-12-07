@@ -53,12 +53,16 @@ jobs:
 
       - name: Package installer
         shell: pwsh
-        run: vpk pack -u Segra -v 0.0.0-test.${{ github.run_number }} -p ./publish -e Segra.exe -o ./output --packTitle "Segra Test Build" --noPortable -i ./Resources/icon.ico -s ./Resources/splash.png --splashProgressColor "#fecb00" --framework webview2,vcredist143-x64
+        run: |
+          vpk pack -u Segra -v 1.0.0-test.${{ github.run_number }} -p ./publish -e Segra.exe -o ./output --packTitle "Segra Test Build" --noPortable -i ./Resources/icon.ico -s ./Resources/splash.png --splashProgressColor "#fecb00" --framework webview2,vcredist143-x64 2>&1 | Tee-Object -FilePath ./vpk-pack.log
+          if ($LASTEXITCODE -ne 0) { throw "Velopack packaging failed with exit code $LASTEXITCODE" }
 
       - name: Upload Windows setup installer
         uses: actions/upload-artifact@v7
         with:
           name: Segra-Windows-Setup
-          path: ./output/*Setup.exe
+          path: |
+            ./output/*Setup.exe
+            ./vpk-pack.log
           if-no-files-found: error
           retention-days: 14
