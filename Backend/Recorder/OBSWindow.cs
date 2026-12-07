@@ -2,16 +2,38 @@ namespace Segra.Backend.Recorder
 {
     internal class OBSWindow : Form
     {
+        private static OBSWindow? _instance;
+
         // Completed once the native window exists, so OBS can attach a swap chain to it.
         public static readonly TaskCompletionSource<nint> HandleReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public OBSWindow()
         {
+            _instance = this;
             ShowInTaskbar = false;
             FormBorderStyle = FormBorderStyle.None;
             Opacity = 0;
 
             Task.Run(() => OBSService.InitializeAsync());
+        }
+
+        public static void ShowRecordingStarted(string gameName)
+        {
+            var window = Volatile.Read(ref _instance);
+            if (window == null || window.IsDisposed || !window.IsHandleCreated)
+                return;
+
+            try
+            {
+                if (window.InvokeRequired)
+                    window.BeginInvoke(new Action(() => RecordingToastWindow.Show(gameName)));
+                else
+                    RecordingToastWindow.Show(gameName);
+            }
+            catch (InvalidOperationException)
+            {
+                // The OBS message pump can be shutting down while recording teardown runs.
+            }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -24,6 +46,13 @@ namespace Segra.Backend.Recorder
         {
             base.OnLoad(e);
             Hide();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            Volatile.Write(ref _instance, null);
+            RecordingToastWindow.CloseToast();
+            base.OnFormClosed(e);
         }
 
         protected override CreateParams CreateParams

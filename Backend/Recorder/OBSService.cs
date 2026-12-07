@@ -2049,6 +2049,9 @@ namespace Segra.Backend.Recorder
             };
             AppState.Instance.PreRecording = null;
             _ = MessageService.SendStateToFrontend("OBS Start recording");
+#if WINDOWS
+            OBSWindow.ShowRecordingStarted(name);
+#endif
 
             if (GameSettingsService.AddPlayedGame(name, exePath, null))
             {
