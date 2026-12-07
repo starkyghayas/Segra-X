@@ -415,6 +415,17 @@ namespace Segra.Backend.Core
                 hasChanges = true;
             }
 
+            if (settings.ShowRecordingNotification != updatedSettings.ShowRecordingNotification)
+            {
+                Log.Information($"ShowRecordingNotification changed from '{settings.ShowRecordingNotification}' to '{updatedSettings.ShowRecordingNotification}'");
+                settings.ShowRecordingNotification = updatedSettings.ShowRecordingNotification;
+#if WINDOWS
+                if (!settings.ShowRecordingNotification)
+                    OBSWindow.HideRecordingNotification();
+#endif
+                hasChanges = true;
+            }
+
             if (settings.ShowBookmarksInFullscreen != updatedSettings.ShowBookmarksInFullscreen)
             {
                 Log.Information($"ShowBookmarksInFullscreen changed from '{settings.ShowBookmarksInFullscreen}' to '{updatedSettings.ShowBookmarksInFullscreen}'");

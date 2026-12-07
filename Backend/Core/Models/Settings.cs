@@ -101,6 +101,7 @@ namespace Segra.Backend.Core.Models
         private bool _showNewBadgeOnVideos = false;
         private bool _showGameBackground = true;
         private bool _showAudioWaveformInTimeline = true;
+        private bool _showRecordingNotification = true;
         private bool _showBookmarksInFullscreen = true;
         private bool _showVideoNavigation = false;
         private bool _showLiveSessionCard = true;
@@ -885,6 +886,13 @@ namespace Segra.Backend.Core.Models
                     _showAudioWaveformInTimeline = value;
                 }
             }
+        }
+
+        [JsonPropertyName("showRecordingNotification")]
+        public bool ShowRecordingNotification
+        {
+            get => _showRecordingNotification;
+            set => _showRecordingNotification = value;
         }
 
         [JsonPropertyName("showBookmarksInFullscreen")]

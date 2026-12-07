@@ -17,7 +17,7 @@ namespace Segra.Backend.Recorder
             Task.Run(() => OBSService.InitializeAsync());
         }
 
-        public static void ShowRecordingStarted(string gameName)
+        public static void ShowRecordingStarted(string gameName, int? processId)
         {
             var window = Volatile.Read(ref _instance);
             if (window == null || window.IsDisposed || !window.IsHandleCreated)
@@ -26,9 +26,28 @@ namespace Segra.Backend.Recorder
             try
             {
                 if (window.InvokeRequired)
-                    window.BeginInvoke(new Action(() => RecordingToastWindow.Show(gameName)));
+                    window.BeginInvoke(new Action(() => RecordingToastWindow.Show(gameName, processId)));
                 else
-                    RecordingToastWindow.Show(gameName);
+                    RecordingToastWindow.Show(gameName, processId);
+            }
+            catch (InvalidOperationException)
+            {
+                // The OBS message pump can be shutting down while recording teardown runs.
+            }
+        }
+
+        public static void HideRecordingNotification()
+        {
+            var window = Volatile.Read(ref _instance);
+            if (window == null || window.IsDisposed || !window.IsHandleCreated)
+                return;
+
+            try
+            {
+                if (window.InvokeRequired)
+                    window.BeginInvoke(new Action(RecordingToastWindow.CloseToast));
+                else
+                    RecordingToastWindow.CloseToast();
             }
             catch (InvalidOperationException)
             {

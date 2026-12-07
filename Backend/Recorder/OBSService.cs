@@ -2030,7 +2030,7 @@ namespace Segra.Backend.Recorder
                 return true;
             }
 
-            AppState.Instance.Recording = new Recording()
+            var recording = new Recording()
             {
                 StartTime = startTime ?? DateTime.Now,
                 Game = name,
@@ -2047,10 +2047,12 @@ namespace Segra.Backend.Recorder
                 SplitIntoMatches = splitIntoMatches,
                 Webcam = webcamLayer
             };
+            AppState.Instance.Recording = recording;
             AppState.Instance.PreRecording = null;
             _ = MessageService.SendStateToFrontend("OBS Start recording");
 #if WINDOWS
-            OBSWindow.ShowRecordingStarted(name);
+            if (Settings.Instance.ShowRecordingNotification)
+                OBSWindow.ShowRecordingStarted(name, recording.Pid);
 #endif
 
             if (GameSettingsService.AddPlayedGame(name, exePath, null))
@@ -2060,7 +2062,7 @@ namespace Segra.Backend.Recorder
             }
 
             RecordingPreviewService.OnRecordingStarted((uint)eff.FrameRate);
-            LiveThumbnailService.OnRecordingStarted(AppState.Instance.Recording);
+            LiveThumbnailService.OnRecordingStarted(recording);
 
             PlatformServices.Tray.SetRecording(true);
 

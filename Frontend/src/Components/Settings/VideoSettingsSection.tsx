@@ -571,6 +571,22 @@ export default function VideoSettingsSection({
         <label className="flex items-center gap-3 cursor-pointer p-3 bg-base-200 rounded-lg border border-base-400">
           <input
             type="checkbox"
+            checked={settings.showRecordingNotification}
+            onChange={(e) => updateSettings({ showRecordingNotification: e.target.checked })}
+            className="checkbox checkbox-primary checkbox-sm"
+          />
+          <div>
+            <div className="font-semibold">Show recording notification</div>
+            <div className="text-sm opacity-70 mt-0.5">
+              Briefly shows when a manual or game recording starts. Displayed on the game monitor;
+              exclusive fullscreen can hide desktop overlays.
+            </div>
+          </div>
+        </label>
+
+        <label className="flex items-center gap-3 cursor-pointer p-3 bg-base-200 rounded-lg border border-base-400">
+          <input
+            type="checkbox"
             checked={settings.stretch4By3}
             onChange={(e) => updateSettings({ stretch4By3: e.target.checked })}
             className="checkbox checkbox-primary checkbox-sm"

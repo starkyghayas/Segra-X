@@ -421,6 +421,7 @@ export interface Settings {
   showNewBadgeOnVideos: boolean;
   showGameBackground: boolean; // Show game background while recording
   showAudioWaveformInTimeline: boolean; // Show audio waveform in video timeline
+  showRecordingNotification: boolean; // Brief capture-excluded toast when recording starts
   showBookmarksInFullscreen: boolean;
   showVideoNavigation: boolean;
   showClipToolsOnClips: boolean;
@@ -531,6 +532,7 @@ export const initialSettings: Settings = {
   showNewBadgeOnVideos: false,
   showGameBackground: true,
   showAudioWaveformInTimeline: true,
+  showRecordingNotification: true,
   showBookmarksInFullscreen: true,
   showVideoNavigation: false,
   showClipToolsOnClips: false,

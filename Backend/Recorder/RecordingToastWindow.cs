@@ -1,5 +1,6 @@
 #if WINDOWS
 using System.Drawing;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Segra.Backend.Recorder
@@ -62,7 +63,7 @@ namespace Segra.Backend.Recorder
                 Serilog.Log.Warning("Recording notification hidden because Windows could not exclude it from screen capture (error {Error})", Marshal.GetLastWin32Error());
         }
 
-        public static void Show(string gameName)
+        public static void Show(string gameName, int? processId)
         {
             _current ??= new RecordingToastWindow();
             var toast = _current;
@@ -80,7 +81,7 @@ namespace Segra.Backend.Recorder
                 || string.Equals(gameName, "Manual Recording", StringComparison.OrdinalIgnoreCase);
             toast._title = manual ? "Manual recording started" : "Game recording started";
             toast._detail = manual ? "Your recording is now active" : gameName.Trim();
-            toast.PositionOnCurrentMonitor();
+            toast.PositionForProcess(processId);
             toast.Invalidate();
             if (!toast.Visible)
                 toast.Show();
@@ -99,9 +100,24 @@ namespace Segra.Backend.Recorder
             _current = null;
         }
 
-        private void PositionOnCurrentMonitor()
+        private void PositionForProcess(int? processId)
         {
-            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Screen screen = Screen.FromPoint(Cursor.Position);
+            if (processId is > 0)
+            {
+                try
+                {
+                    using var process = Process.GetProcessById(processId.Value);
+                    if (process.MainWindowHandle != IntPtr.Zero)
+                        screen = Screen.FromHandle(process.MainWindowHandle);
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Debug(ex, "Could not find the game monitor for the recording notification; using the cursor monitor");
+                }
+            }
+
+            var area = screen.WorkingArea;
             Location = new Point(area.Right - Width - 20, area.Top + 20);
         }
 
