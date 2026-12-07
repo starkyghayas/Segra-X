@@ -270,6 +270,7 @@ namespace Segra.Backend.Windows.Display
             {
                 nint* factoryVtbl = *(nint**)factory;
                 Dictionary<string, int> occurrences = new();
+                HashSet<string> seenAdapters = new(StringComparer.OrdinalIgnoreCase);
                 for (uint index = 0; ; index++)
                 {
                     nint adapter = 0;
@@ -292,11 +293,21 @@ namespace Segra.Backend.Windows.Display
                             0x8086 => GeneralUtils.GpuVendor.Intel,
                             _ => GeneralUtils.GpuVendor.Unknown,
                         };
-                        // LUIDs can change at reboot. Use the hardware identity and disambiguate identical cards.
+                        // Windows can expose the same integrated adapter more than once on some
+                        // hybrid AMD systems. Collapse entries with identical hardware, driver,
+                        // memory, and name while retaining distinct adapters of the same vendor.
                         string hardwareId = $"{desc.VendorId:x4}:{desc.DeviceId:x4}:{desc.SubsystemId:x8}:{desc.Revision:x2}";
+                        string name = new(desc.Name);
+                        string enumerationKey = $"{hardwareId}:{name}:{desc.DedicatedVideoMemory}:{desc.DedicatedSystemMemory}:{desc.SharedSystemMemory}";
+                        if (!seenAdapters.Add(enumerationKey))
+                        {
+                            Log.Information("Ignoring duplicate DXGI adapter entry {Index} for {Adapter}", index, name);
+                            continue;
+                        }
+
                         int occurrence = occurrences.GetValueOrDefault(hardwareId);
                         occurrences[hardwareId] = occurrence + 1;
-                        adapters.Add(new($"{hardwareId}:{occurrence}", new string(desc.Name), vendor, index, ToInt64(desc.AdapterLuid)));
+                        adapters.Add(new($"{hardwareId}:{occurrence}", name, vendor, index, ToInt64(desc.AdapterLuid)));
                     }
                     finally
                     {
