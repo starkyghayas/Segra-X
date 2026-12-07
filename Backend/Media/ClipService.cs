@@ -16,6 +16,9 @@ namespace Segra.Backend.Media
 {
     public static class ClipService
     {
+        // Keep concurrent exports from piling on top of a live recording or game. Segments inside
+        // one export are already processed sequentially; this also serializes separate requests.
+        private static readonly SemaphoreSlim ClipOperationSemaphore = new(1, 1);
         private static readonly Dictionary<int, List<Process>> ActiveFFmpegProcesses = new();
         // Clip IDs that were explicitly cancelled by the user, so their FFmpeg failures are not surfaced as errors
         private static readonly HashSet<int> CancelledClipIds = new();
@@ -39,6 +42,7 @@ namespace Segra.Backend.Media
 
             try
             {
+                await ClipOperationSemaphore.WaitAsync();
                 await MessageService.SendFrontendMessage("ClipProgress", new { id, progress = 0, segments });
                 string videoFolder = Settings.Instance.ContentFolder;
 
@@ -471,6 +475,7 @@ namespace Segra.Backend.Media
             }
             finally
             {
+                ClipOperationSemaphore.Release();
                 if (!string.IsNullOrEmpty(concatFilePath))
                 {
                     SafeDelete(concatFilePath);
@@ -706,6 +711,12 @@ namespace Segra.Backend.Media
             }
 
             string fpsArg = settings.ClipFps > 0 && !copyVideo ? $"-r {settings.ClipFps}" : "";
+            // CPU encoders otherwise choose a thread count based on every logical core. Keep clip
+            // exports from monopolizing the CPU while OBS and the game are active.
+            int cpuEncoderThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+            string cpuThreadArg = videoCodec is "libx264" or "libx265"
+                ? $"-threads:v {cpuEncoderThreads}"
+                : "";
 
             // Build audio mapping, filter, and metadata based on per-segment muted tracks
             string mapArgs = "";
@@ -975,13 +986,22 @@ namespace Segra.Backend.Media
             useAutoDecode &= adapters.Length == 0 && gpuVendor != GpuVendor.AMD;
 #endif
             string hwDecodeArgs = useAutoDecode ? await BuildHwDecodeArgs(inputFilePath) : "";
+            string decodeThreadArg = !copyVideo ? $"-threads:v {cpuEncoderThreads} " : "";
             string BuildArguments(string decodeArgs) =>
-                             $"-y {decodeArgs}{hwDeviceArgs}-ss {startTime.ToString(CultureInfo.InvariantCulture)} -t {duration.ToString(CultureInfo.InvariantCulture)} " +
-                             $"-i \"{inputFilePath}\" {extraInputArgs}{webcamInputArgs}{filterArgs}{mapArgs}{videoFilterArgs}-c:v {videoCodec} {presetArgs} {qualityArgs} {fpsArg} " +
+                             $"-y {decodeArgs}{hwDeviceArgs}{decodeThreadArg}-ss {startTime.ToString(CultureInfo.InvariantCulture)} -t {duration.ToString(CultureInfo.InvariantCulture)} " +
+                             $"-i \"{inputFilePath}\" {extraInputArgs}{webcamInputArgs}{filterArgs}{mapArgs}{videoFilterArgs}-c:v {videoCodec} {cpuThreadArg} {presetArgs} {qualityArgs} {fpsArg} " +
                              $"-c:a aac -b:a {settings.ClipAudioQuality} {audioRateArg}{metadataArgs}-map_chapters -1 -t {duration.ToString(CultureInfo.InvariantCulture)} -movflags +faststart \"{outputFilePath}\"";
 
             Action<Process> trackProcess = process =>
             {
+#if WINDOWS
+                // Let recording and gameplay stay responsive while a CPU clip encode runs.
+                if (cpuThreadArg.Length > 0)
+                {
+                    try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
+                    catch (Exception ex) { Log.Debug(ex, "Could not lower FFmpeg process priority"); }
+                }
+#endif
                 // Track the process so it can be cancelled
                 lock (ProcessLock)
                 {
