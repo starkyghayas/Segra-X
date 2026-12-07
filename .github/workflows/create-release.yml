@@ -319,7 +319,7 @@ jobs:
           tag_name: ${{ needs.build_and_release.outputs.final_version_tag }}
           name: "Release ${{ needs.build_and_release.outputs.final_version_tag }}"
           prerelease: false
-          generate_release_notes: false
+          generate_release_notes: true
           files: |
             ./Segra-win-Setup.exe
             ./RELEASES
