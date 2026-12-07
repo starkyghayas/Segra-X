@@ -1,4 +1,5 @@
 using Serilog;
+using Segra.Backend.Shared;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
@@ -246,38 +247,74 @@ namespace Segra.Backend.Windows.Display
             return null;
         }
 
-        /// <summary>
-        /// Returns the LUID of the DXGI adapter at <paramref name="index"/>, in the order libobs enumerates them.
-        /// </summary>
-        public static unsafe long? GetDxgiAdapterLuid(uint index)
+        public sealed record GraphicsAdapter(string Id, string Name, GeneralUtils.GpuVendor Vendor, uint Index, long Luid);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private unsafe struct AdapterDescription
         {
+            public fixed char Name[128];
+            public uint VendorId, DeviceId, SubsystemId, Revision;
+            public nuint DedicatedVideoMemory, DedicatedSystemMemory, SharedSystemMemory;
+            public LUID AdapterLuid;
+            public uint Flags;
+        }
+
+        public static unsafe List<GraphicsAdapter> GetGraphicsAdapters()
+        {
+            List<GraphicsAdapter> adapters = [];
             Guid iid = new("770aae78-f26f-4dba-a829-253c83d1b387"); // IDXGIFactory1
             if (CreateDXGIFactory1(in iid, out nint factory) < 0 || factory == 0)
-                return null;
+                return adapters;
 
-            nint adapter = 0;
             try
             {
                 nint* factoryVtbl = *(nint**)factory;
-                // IDXGIFactory1::EnumAdapters1
-                if (((delegate* unmanaged<nint, uint, nint*, int>)factoryVtbl[12])(factory, index, &adapter) < 0 || adapter == 0)
-                    return null;
+                Dictionary<string, int> occurrences = new();
+                for (uint index = 0; ; index++)
+                {
+                    nint adapter = 0;
+                    if (((delegate* unmanaged<nint, uint, nint*, int>)factoryVtbl[12])(factory, index, &adapter) < 0 || adapter == 0)
+                        break;
 
-                // IDXGIAdapter::GetDesc into DXGI_ADAPTER_DESC, whose AdapterLuid sits at byte 296
-                byte* desc = stackalloc byte[304];
-                nint* adapterVtbl = *(nint**)adapter;
-                if (((delegate* unmanaged<nint, byte*, int>)adapterVtbl[8])(adapter, desc) < 0)
-                    return null;
-                return *(long*)(desc + 296);
+                    try
+                    {
+                        AdapterDescription desc = default;
+                        nint* adapterVtbl = *(nint**)adapter;
+                        // IDXGIAdapter1::GetDesc1
+                        if (((delegate* unmanaged<nint, AdapterDescription*, int>)adapterVtbl[10])(adapter, &desc) < 0 ||
+                            (desc.Flags & 2) != 0) // DXGI_ADAPTER_FLAG_SOFTWARE
+                            continue;
+
+                        var vendor = desc.VendorId switch
+                        {
+                            0x10de => GeneralUtils.GpuVendor.Nvidia,
+                            0x1002 or 0x1022 => GeneralUtils.GpuVendor.AMD,
+                            0x8086 => GeneralUtils.GpuVendor.Intel,
+                            _ => GeneralUtils.GpuVendor.Unknown,
+                        };
+                        // LUIDs can change at reboot. Use the hardware identity and disambiguate identical cards.
+                        string hardwareId = $"{desc.VendorId:x4}:{desc.DeviceId:x4}:{desc.SubsystemId:x8}:{desc.Revision:x2}";
+                        int occurrence = occurrences.GetValueOrDefault(hardwareId);
+                        occurrences[hardwareId] = occurrence + 1;
+                        adapters.Add(new($"{hardwareId}:{occurrence}", new string(desc.Name), vendor, index, ToInt64(desc.AdapterLuid)));
+                    }
+                    finally
+                    {
+                        Release(adapter);
+                    }
+                }
             }
             finally
             {
-                if (adapter != 0) Release(adapter);
                 Release(factory);
             }
+            return adapters;
 
             static void Release(nint unknown) => ((delegate* unmanaged<nint, uint>)(*(nint**)unknown)[2])(unknown);
         }
+
+        public static long? GetDxgiAdapterLuid(uint index) =>
+            GetGraphicsAdapters().Find(adapter => adapter.Index == index)?.Luid;
 
         [DllImport("dxgi.dll")]
         private static extern int CreateDXGIFactory1(in Guid riid, out nint factory);

@@ -761,6 +761,19 @@ namespace Segra.Backend.Recorder
                 string obsDataPath = Environment.GetEnvironmentVariable("SEGRA_OBS_DATA_PATH") ?? "./data/libobs/";
                 Log.Information($"Linux OBS runtime: data='{obsDataPath}', modules='{obsModulePath}'");
 #endif
+                uint graphicsAdapterIndex = 0;
+#if WINDOWS
+                var adapters = DisplayConfigService.GetGraphicsAdapters();
+                string? requestedGpu = Settings.Instance.RecordingGpuId;
+                _recordingAdapter = adapters.Find(adapter => adapter.Id == requestedGpu);
+                if (!string.IsNullOrEmpty(requestedGpu) && _recordingAdapter == null)
+                    Log.Warning("Saved recording GPU is unavailable; using the default OBS adapter");
+                if (_recordingAdapter is { } adapter)
+                {
+                    graphicsAdapterIndex = adapter.Index;
+                    Log.Information("Using {Adapter} (DXGI {Index}) for OBS recording", adapter.Name, adapter.Index);
+                }
+#endif
                 _obsContext = Obs.Initialize(config =>
                 {
                     config
@@ -772,7 +785,8 @@ namespace Segra.Backend.Recorder
 #endif
                         .WithVideo(v => v
                             .Resolution(IdleCanvasWidth, IdleCanvasHeight)
-                            .Fps(IdleFps))
+                            .Fps(IdleFps)
+                            .WithAdapter(graphicsAdapterIndex))
                         .WithAudio(a => a
                             .WithSampleRate(44100)
                             .WithSpeakers(SpeakerLayout.Stereo))
@@ -1243,6 +1257,31 @@ namespace Segra.Backend.Recorder
                 return false;
             }
 
+#if WINDOWS
+            if (eff.Encoder == "gpu" && _recordingAdapter is { } recordingAdapter)
+            {
+                var compatibleCodecs = AppState.Instance.Codecs
+                    .Where(codec => IsCodecForAdapter(codec, recordingAdapter.Vendor)).ToList();
+                if (eff.Codec == null || !IsCodecForAdapter(eff.Codec, recordingAdapter.Vendor))
+                {
+                    string? format = eff.Codec == null ? null : EncoderInfo.Get(eff.Codec.InternalEncoderId)?.Codec;
+                    eff.Codec = compatibleCodecs.Find(codec => EncoderInfo.Get(codec.InternalEncoderId)?.Codec == format)
+                        ?? SelectDefaultCodec("gpu", compatibleCodecs);
+                }
+
+                if (eff.Codec == null)
+                {
+                    Log.Error("No OBS hardware encoder is available for {Adapter}", recordingAdapter.Name);
+                    AppState.Instance.PreRecording = null;
+                    if (!alwaysOn)
+                        _ = ShowModal("Recording GPU unavailable",
+                            $"No supported recording encoder was found for {recordingAdapter.Name}. Choose another GPU or the CPU encoder.",
+                            "warning");
+                    return false;
+                }
+            }
+#endif
+
             // Publish the effective settings only now that we know no other recording is active, so a
             // blocked start can never overwrite the in-progress recording's settings. The disk-space
             // checks below intentionally run after this so they estimate using the per-game bitrate.
@@ -1310,6 +1349,10 @@ namespace Segra.Backend.Recorder
                     {
                         string userEncoderId = eff.Codec?.InternalEncoderId ?? string.Empty;
                         string? hdrEncoderId = EncoderInfo.FindHdrCapable(userEncoderId)?.Id;
+                        if (hdrEncoderId != null && eff.Encoder == "gpu" && _recordingAdapter is { } activeAdapter &&
+                            !IsEncoderForVendor(hdrEncoderId, activeAdapter.Vendor))
+                            hdrEncoderId = null;
+
                         if (hdrEncoderId != null && _hdrStartFailedEncoders.Contains(hdrEncoderId))
                         {
                             Log.Warning($"HDR encoder '{hdrEncoderId}' failed to start earlier; tone-mapping HDR to SDR.");
@@ -2080,6 +2123,19 @@ namespace Segra.Backend.Recorder
         }
 
 #if WINDOWS
+        private static DisplayConfigService.GraphicsAdapter? _recordingAdapter;
+
+        private static bool IsCodecForAdapter(Codec codec, GpuVendor vendor) =>
+            codec.IsHardwareEncoder && IsEncoderForVendor(codec.InternalEncoderId, vendor);
+
+        private static bool IsEncoderForVendor(string encoderId, GpuVendor vendor) => vendor switch
+        {
+            GpuVendor.AMD => encoderId.Contains("amf", StringComparison.OrdinalIgnoreCase),
+            GpuVendor.Intel => encoderId.Contains("qsv", StringComparison.OrdinalIgnoreCase),
+            GpuVendor.Nvidia => encoderId.Contains("nvenc", StringComparison.OrdinalIgnoreCase),
+            _ => false,
+        };
+
         // OBSKit numbers monitors in EnumDisplayMonitors order, which can differ from AppState.Displays
         private static int ToObsMonitorIndex(int displayIndex)
         {
@@ -2099,9 +2155,8 @@ namespace Segra.Backend.Recorder
             if (monitor == null) return true;
 
             // Hybrid laptops also list the iGPU's panel under the dGPU, so compare the GPU that actually drives it.
-            // libobs always runs on adapter 0.
             long? monitorLuid = DisplayConfigService.GetDisplayAdapterLuid(monitor.DeviceId);
-            long? obsLuid = DisplayConfigService.GetDxgiAdapterLuid(0);
+            long? obsLuid = _recordingAdapter?.Luid ?? DisplayConfigService.GetDxgiAdapterLuid(0);
             return monitorLuid == null || obsLuid == null || monitorLuid == obsLuid;
         }
 #endif

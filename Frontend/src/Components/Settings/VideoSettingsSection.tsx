@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import GraphicsAdapterSelect from './GraphicsAdapterSelect';
 import DropdownSelect from '../DropdownSelect';
 import BitrateInput from './BitrateInput';
 import EncoderVendorIcon, { getEncoderVendor } from '../EncoderVendorIcon';
@@ -548,6 +549,15 @@ export default function VideoSettingsSection({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {settings.encoder === 'gpu' && (
+        <GraphicsAdapterSelect
+          adapters={appState.graphicsAdapters}
+          id={settings.recordingGpuId}
+          onChange={(recordingGpuId) => updateSettings({ recordingGpuId })}
+          hint="Restart Segra to apply a recording GPU change. OBS uses a compatible encoder on the selected GPU."
+        />
+      )}
 
       {settings.videoQualityPreset !== 'custom' && (
         <div className="grid grid-cols-2 gap-4 mt-3">{monitorSelectionField}</div>

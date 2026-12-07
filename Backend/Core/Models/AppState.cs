@@ -69,6 +69,16 @@ namespace Segra.Backend.Core.Models
             }
         }
 
+        [JsonPropertyName("graphicsAdapters")]
+        public object GraphicsAdapters =>
+#if WINDOWS
+            Windows.Display.DisplayConfigService.GetGraphicsAdapters()
+                .Where(adapter => adapter.Vendor != GpuVendor.Unknown)
+                .Select(adapter => new { id = adapter.Id, name = adapter.Name, vendor = adapter.Vendor.ToString() }).ToArray();
+#else
+            Array.Empty<object>();
+#endif
+
         [JsonPropertyName("integratedGpuVendors")]
         public List<string> IntegratedGpuVendors => GetIntegratedGpuVendors();
 

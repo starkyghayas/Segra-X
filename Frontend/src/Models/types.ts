@@ -78,6 +78,7 @@ export interface HotkeyBrokerStatus {
 export interface State {
   gpuVendor: GpuVendor;
   integratedGpuVendors: GpuVendor[];
+  graphicsAdapters?: GraphicsAdapter[];
   preRecording?: PreRecording;
   recording?: Recording;
   alwaysOnBufferActive: boolean;
@@ -103,6 +104,12 @@ export interface State {
   hotkeysNeedInputGroup: boolean;
   // Windows only; the backend leaves it unset elsewhere.
   hotkeyBroker?: HotkeyBrokerStatus | null;
+}
+
+export interface GraphicsAdapter {
+  id: string;
+  name: string;
+  vendor: GpuVendor;
 }
 
 export enum GpuVendor {
@@ -396,6 +403,8 @@ export interface Settings {
   clipClearSegmentsAfterCreatingClip: boolean;
   clipShowInBrowserAfterUpload: boolean; // Open browser after upload
   clipEncoder: ClipEncoder;
+  clipGpuId?: string | null;
+  recordingGpuId?: string | null;
   clipQualityCpu: number; // CPU CRF: 17 (High) to 28 (Low)
   clipQualityGpu: number; // GPU (CQ/QP/ICQ): 0-1 (High) to 51 (Low)
   clipCodec: ClipCodec;

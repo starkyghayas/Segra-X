@@ -725,6 +725,12 @@ namespace Segra.Backend.Core.Models
             }
         }
 
+        [JsonPropertyName("clipGpuId")]
+        public string? ClipGpuId { get; set; }
+
+        [JsonPropertyName("recordingGpuId")]
+        public string? RecordingGpuId { get; set; }
+
         [JsonPropertyName("clipEncoder")]
         public string ClipEncoder
         {

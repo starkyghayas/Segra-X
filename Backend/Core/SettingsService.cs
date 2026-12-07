@@ -301,6 +301,14 @@ namespace Segra.Backend.Core
                 hasChanges = true;
             }
 
+            if (settings.ClipGpuId != updatedSettings.ClipGpuId ||
+                settings.RecordingGpuId != updatedSettings.RecordingGpuId)
+            {
+                settings.ClipGpuId = updatedSettings.ClipGpuId;
+                settings.RecordingGpuId = updatedSettings.RecordingGpuId;
+                hasChanges = true;
+            }
+
             bool hasAutoSelectedClipCodec = false;
             if (settings.ClipEncoder != updatedSettings.ClipEncoder)
             {

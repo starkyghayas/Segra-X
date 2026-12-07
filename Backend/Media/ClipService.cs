@@ -8,6 +8,9 @@ using System.Globalization;
 using Segra.Backend.Core.Models;
 using Segra.Backend.Windows.Storage;
 using static Segra.Backend.Shared.GeneralUtils;
+#if WINDOWS
+using Segra.Backend.Windows.Display;
+#endif
 
 namespace Segra.Backend.Media
 {
@@ -113,6 +116,8 @@ namespace Segra.Backend.Media
                     ? await BuildJoinVideoFilters(sourceVideos)
                     : new Dictionary<string, string?>();
 
+                // Keep every segment in this export on the same adapter after one succeeds.
+                var gpuSelection = new ClipGpuSelection(Settings.Instance.ClipGpuId);
                 double processedDuration = 0;
                 int segmentIndex = 0;
                 foreach (var segment in segments)
@@ -132,7 +137,8 @@ namespace Segra.Backend.Media
                     List<string>? targetLayout = Settings.Instance.ClipKeepSeparateAudioTracks ? unionAudioLayout : null;
                     joinVideoFilters.TryGetValue(inputFilePath, out string? videoFilter);
 
-                    await ExtractClip(id, inputFilePath, tempFileName, segment.StartTime, segment.EndTime, segmentTrackNames, segment.MutedAudioTracks, segment.AudioTrackVolumes, targetLayout, videoFilter, joinsVideos, copyVideo, webcams[segmentIndex], progress =>
+                    tempClipFiles.Add(tempFileName); // Includes partial output if FFmpeg fails.
+                    await ExtractClip(gpuSelection, id, inputFilePath, tempFileName, segment.StartTime, segment.EndTime, segmentTrackNames, segment.MutedAudioTracks, segment.AudioTrackVolumes, targetLayout, videoFilter, joinsVideos, copyVideo, webcams[segmentIndex], progress =>
                     {
                         double clampedProgress = Math.Min(progress, 1.0);
                         double currentProgress = (processedDuration + (clampedProgress * clipDuration)) / totalDuration * 95;
@@ -146,7 +152,6 @@ namespace Segra.Backend.Media
                     }
 
                     processedDuration += clipDuration;
-                    tempClipFiles.Add(tempFileName);
                     extractedSegments.Add(segment);
                     extractedSegmentTrackNames.Add(segmentTrackNames);
                     extractedSegmentTrackTypes.Add(perSegmentTrackTypes[segmentIndex]);
@@ -530,7 +535,16 @@ namespace Segra.Backend.Media
             }
         }
 
-        private static async Task ExtractClip(int clipId, string inputFilePath, string outputFilePath, double startTime, double endTime,
+        private sealed class ClipGpuSelection(string? requestedId)
+        {
+#if WINDOWS
+            public string? Id { get; set; } = requestedId;
+#else
+            public string? Id { get; } = requestedId;
+#endif
+        }
+
+        private static async Task ExtractClip(ClipGpuSelection gpuSelection, int clipId, string inputFilePath, string outputFilePath, double startTime, double endTime,
                             List<string>? audioTrackNames, List<int>? mutedAudioTracks, Dictionary<int, double>? audioTrackVolumes, List<string>? targetAudioLayout,
                             string? videoFilter, bool normalizeAudio, bool copyVideo, WebcamLayer? webcam, Action<double> progressCallback)
         {
@@ -543,6 +557,10 @@ namespace Segra.Backend.Media
             // VAAPI needs the device named before the input and frames uploaded to it; empty otherwise.
             string hwDeviceArgs = "";
             string? hwUploadFilter = null;
+#if WINDOWS
+            DisplayConfigService.GraphicsAdapter[] adapters = [];
+            GpuVendor gpuVendor = GpuVendor.Unknown;
+#endif
             if (copyVideo)
             {
                 videoCodec = "copy";
@@ -579,8 +597,35 @@ namespace Segra.Backend.Media
                     presetArgs = $"-preset {settings.ClipPreset}";
                 }
 #else
-                // GPU encoder uses hardware-accelerated codecs based on GPU vendor
-                GpuVendor gpuVendor = DetectGpuVendor();
+                gpuVendor = DetectGpuVendor();
+                var available = DisplayConfigService.GetGraphicsAdapters();
+                if (!string.IsNullOrEmpty(gpuSelection.Id))
+                {
+                    var selected = available.Find(adapter => adapter.Id == gpuSelection.Id);
+                    if (selected == null || selected.Vendor == GpuVendor.Unknown)
+                        throw new InvalidOperationException("The selected clip GPU is unavailable. Choose another GPU in Clip settings.");
+
+                    gpuVendor = selected.Vendor;
+                    adapters = [selected];
+                }
+                else if (gpuVendor == GpuVendor.AMD)
+                {
+                    adapters = available.Where(adapter => adapter.Vendor == GpuVendor.AMD).ToArray();
+                }
+
+                if (adapters.Length > 0)
+                {
+                    bool isHdr = videoFilter?.Contains("format=yuv420p", StringComparison.Ordinal) != true &&
+                        (await FFmpegService.GetVideoFormat(inputFilePath))?.IsHdr == true;
+                    if (isHdr && settings.ClipCodec.Equals("h264", StringComparison.OrdinalIgnoreCase))
+                    {
+                        videoFilter = string.Join(",", new[] { videoFilter, FFmpegService.BuildHdrToSdrFilter() }
+                            .Where(filter => !string.IsNullOrEmpty(filter)));
+                        isHdr = false;
+                    }
+
+                    hwUploadFilter = isHdr ? "format=p010le,hwupload" : "format=nv12,hwupload";
+                }
 
                 switch (gpuVendor)
                 {
@@ -594,7 +639,10 @@ namespace Segra.Backend.Media
 
                         // NVENC uses -cq for quality control and specific presets
                         qualityArgs = $"-cq {settings.ClipQualityGpu}";
-                        presetArgs = $"-preset {settings.ClipPreset}";
+                        string nvencPreset = settings.ClipCodec == "av1"
+                            ? (settings.ClipPreset is "p1" or "p2" or "p3" or "p4" or "p5" or "p6" or "p7" ? settings.ClipPreset : "p4")
+                            : (settings.ClipPreset is "slow" or "medium" or "fast" ? settings.ClipPreset : "medium");
+                        presetArgs = $"-preset {nvencPreset}";
                         break;
 
                     case GpuVendor.AMD:
@@ -610,7 +658,9 @@ namespace Segra.Backend.Media
                         // "quality" is an AMF quality preset, not a usage mode
                         presetArgs = settings.ClipPreset == "quality"
                             ? "-usage transcoding -quality quality"
-                            : $"-usage {settings.ClipPreset}";
+                            : settings.ClipPreset is "lowlatency" or "ultralowlatency"
+                                ? $"-usage {settings.ClipPreset}"
+                                : "-usage transcoding";
                         break;
 
                     case GpuVendor.Intel:
@@ -622,8 +672,9 @@ namespace Segra.Backend.Media
                             videoCodec = "h264_qsv";
 
                         // QSV uses -global_quality for ICQ mode
-                        qualityArgs = $"-global_quality {settings.ClipQualityGpu}";
-                        presetArgs = $"-preset {settings.ClipPreset}";
+                        qualityArgs = $"-global_quality {Math.Max(1, settings.ClipQualityGpu)}";
+                        string qsvPreset = settings.ClipPreset is "slow" or "medium" or "fast" ? settings.ClipPreset : "medium";
+                        presetArgs = $"-preset {qsvPreset}";
                         break;
 
                     default:
@@ -917,14 +968,17 @@ namespace Segra.Backend.Media
                     : "-map \"[vout]\" -map 0:a:0? ";
                 videoFilterArgs = "";
             }
-            string hwDecodeArgs = copyVideo ? "" : await BuildHwDecodeArgs(inputFilePath);
+            bool useAutoDecode = !copyVideo;
+#if WINDOWS
+            // AMF can inherit the decoder's device. Decode in software, then upload filtered
+            // frames to the encoder's explicit D3D11 device, even for clips with webcam overlays.
+            useAutoDecode &= adapters.Length == 0 && gpuVendor != GpuVendor.AMD;
+#endif
+            string hwDecodeArgs = useAutoDecode ? await BuildHwDecodeArgs(inputFilePath) : "";
             string BuildArguments(string decodeArgs) =>
                              $"-y {decodeArgs}{hwDeviceArgs}-ss {startTime.ToString(CultureInfo.InvariantCulture)} -t {duration.ToString(CultureInfo.InvariantCulture)} " +
                              $"-i \"{inputFilePath}\" {extraInputArgs}{webcamInputArgs}{filterArgs}{mapArgs}{videoFilterArgs}-c:v {videoCodec} {presetArgs} {qualityArgs} {fpsArg} " +
                              $"-c:a aac -b:a {settings.ClipAudioQuality} {audioRateArg}{metadataArgs}-map_chapters -1 -t {duration.ToString(CultureInfo.InvariantCulture)} -movflags +faststart \"{outputFilePath}\"";
-            string arguments = BuildArguments(hwDecodeArgs);
-            Log.Information("Extracting clip");
-            Log.Information($"FFmpeg arguments: {arguments}");
 
             Action<Process> trackProcess = process =>
             {
@@ -936,15 +990,47 @@ namespace Segra.Backend.Media
                         ActiveFFmpegProcesses[clipId] = new List<Process>();
                     }
                     ActiveFFmpegProcesses[clipId].Add(process);
+                    if (CancelledClipIds.Contains(clipId) && !process.HasExited)
+                        process.Kill(true);
                     Log.Information($"[Clip {clipId}] Tracking FFmpeg process (PID: {process.Id})");
                 }
             };
 
             try
             {
+#if WINDOWS
+                for (int index = 0; index < adapters.Length; index++)
+                {
+                    var adapter = adapters[index];
+                    hwDeviceArgs = $"-init_hw_device d3d11va=clipdx:{adapter.Index} ";
+                    hwDeviceArgs += gpuVendor == GpuVendor.Intel
+                        ? "-init_hw_device qsv=clipqsv@clipdx -filter_hw_device clipqsv "
+                        : "-filter_hw_device clipdx ";
+                    Log.Information("[Clip {ClipId}] Encoding with {Encoder} on {Adapter} (DXGI {Index})",
+                        clipId, videoCodec, adapter.Name, adapter.Index);
+                    try
+                    {
+                        await FFmpegService.RunWithProgress(clipId, BuildArguments(""), duration, progressCallback, trackProcess);
+                        gpuSelection.Id = adapter.Id;
+                        return;
+                    }
+                    catch (FFmpegException ex) when (gpuVendor == GpuVendor.AMD && !IsClipCancelled(clipId) &&
+                        (ex.Detail?.Contains("CreateComponent(", StringComparison.OrdinalIgnoreCase) == true ||
+                         ex.Detail?.Contains("Failed to create derived AMF device context", StringComparison.OrdinalIgnoreCase) == true))
+                    {
+                        if (index + 1 == adapters.Length)
+                            throw new FFmpegException(ex.ExitCode,
+                                $"AMD {settings.ClipCodec.ToUpperInvariant()} encoding could not start on {adapter.Name}. " +
+                                $"Choose another GPU or the CPU encoder in Clip settings.\n{ex.Detail}");
+
+                        Log.Warning("[Clip {ClipId}] AMF initialization failed on {Adapter}; trying the next AMD adapter", clipId, adapter.Name);
+                    }
+                }
+#endif
+
                 try
                 {
-                    await FFmpegService.RunWithProgress(clipId, arguments, duration, progressCallback, trackProcess);
+                    await FFmpegService.RunWithProgress(clipId, BuildArguments(hwDecodeArgs), duration, progressCallback, trackProcess);
                 }
                 catch (FFmpegException) when (hwDecodeArgs.Length > 0 && !IsClipCancelled(clipId))
                 {
